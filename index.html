@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Les Ponts — Séisme fictif à Québec</title>
+<meta name="description" content="Jeu 3D de navigateur : échappe-toi du pont Pierre-Laporte pendant un séisme fictif, avec le pont de Québec juste à côté." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ctext y=%2214%22 font-size=%2214%22%3E%F0%9F%8C%89%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="hidden">
+  <div id="hud-top">
+    <div id="msg"></div>
+    <div id="sub"></div>
+  </div>
+  <div id="hud-left">
+    <div class="big"><span id="kmh">0</span><small>km/h</small></div>
+    <div class="row"><span data-i="dist">Rive nord</span> <b id="dist">0 m</b></div>
+    <div class="row"><span data-i="time">Temps</span> <b id="timer">—</b></div>
+    <div class="bar"><div id="dmg"></div></div>
+    <div class="row small"><span data-i="damage">Dommages</span></div>
+  </div>
+  <div id="hud-right">
+    <button id="b-cam" class="pill" title="C">🎥 <span id="camname">Poursuite</span></button>
+    <button id="b-mute" class="pill" title="M">🔊</button>
+    <button id="b-lang2" class="pill">EN</button>
+  </div>
+  <div id="touch">
+    <div class="tl"><button data-k="left">◀</button><button data-k="right">▶</button></div>
+    <div class="tr"><button data-k="brake" class="brk">⏷</button><button data-k="gas" class="gas">⏶</button></div>
+  </div>
+</div>
+<div id="title" class="panel">
+  <div class="card">
+    <div class="kicker" data-i="kicker">Québec · fiction interactive</div>
+    <h1 data-i="title">Les Ponts</h1>
+    <p class="lead" data-i="lead">Ta voiture autonome traverse le pont Pierre-Laporte vers Québec au coucher du soleil, en janvier. Puis le sol se met à trembler.</p>
+    <div class="btns">
+      <button id="b-play" class="primary" data-i="play">Jouer</button>
+      <button id="b-lang" class="ghost">English</button>
+    </div>
+    <div id="loading" data-i="loading">Chargement du relief et des ponts…</div>
+    <ul class="keys">
+      <li><b>↑ ↓ ← →</b> / <b>WASD</b> <span data-i="k_drive">conduire, freiner, reculer</span></li>
+      <li><b>Espace</b> <span data-i="k_hand">frein à main</span> · <b>C</b> <span data-i="k_cam">caméra</span> · <b>R</b> <span data-i="k_retry">recommencer</span> · <b>M</b> <span data-i="k_mute">son</span></li>
+    </ul>
+    <p class="disc" data-i="disc">Fiction. Le séisme et les dommages sont entièrement imaginaires. Aucun lien avec des événements réels. Ne tente rien de tout ça sur la vraie route.</p>
+    <p class="credit" data-i="credit">Inspiré de « San Francisco: The Big One » (GPT AI Academy). Code, modèles et textes originaux. Données : OpenStreetMap, AWS Terrain Tiles, Poly Haven.</p>
+  </div>
+</div>
+<div id="end" class="panel hidden">
+  <div class="card">
+    <h2 id="end-title"></h2>
+    <p id="end-text" class="lead"></p>
+    <div class="btns"><button id="b-retry" class="primary" data-i="retry">Recommencer</button></div>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

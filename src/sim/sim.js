@@ -14,15 +14,15 @@ export const PAINTS = [0xe9ecef, 0x1b1d22, 0x6f747b, 0xb9bec4, 0x23324f, 0x7a1f2
 
 // Hazard layout (deck coordinates). Northbound lanes occupy t in [0.6, 13.2].
 export function makeHazards() {
-  const gaps = [
-    { s0: -232, s1: -220, t0: 8.3, t1: 14.6, trig: 'time', at: T_QUAKE + 3.0 },
+  const gaps = [ // rectangles snap to the deck panel grid (4 m along s, column edges in src/render/pl.js)
+    { s0: -232, s1: -220, t0: 8.35, t1: 14.6, trig: 'time', at: T_QUAKE + 3.0 },
     { s0: -40, s1: -28, t0: 0.0, t1: 7.9, trig: 'near', d: 88 },
-    { s0: 148, s1: 160, t0: 4.4, t1: 14.6, trig: 'near', d: 88 },
-    { s0: 300, s1: 311, t0: 0.0, t1: 4.65, trig: 'near', d: 95 },
-    { s0: 300, s1: 311, t0: 8.35, t1: 14.6, trig: 'near', d: 95 },
-    { s0: 445, s1: 456, t0: 0.0, t1: 6.1, trig: 'near', d: 88 },
-    { s0: -122, s1: -108, t0: -14.6, t1: -5.0, trig: 'time', at: T_QUAKE + 6.5 },
-    { s0: 206, s1: 219, t0: -8.4, t1: 0.0, trig: 'time', at: T_QUAKE + 19 },
+    { s0: 148, s1: 160, t0: 4.5, t1: 14.6, trig: 'near', d: 88 },
+    { s0: 300, s1: 312, t0: 0.0, t1: 4.5, trig: 'near', d: 95 },
+    { s0: 300, s1: 312, t0: 8.35, t1: 14.6, trig: 'near', d: 95 },
+    { s0: 444, s1: 456, t0: 0.0, t1: 6.1, trig: 'near', d: 88 },
+    { s0: -124, s1: -108, t0: -14.6, t1: -5.0, trig: 'time', at: T_QUAKE + 6.5 },
+    { s0: 208, s1: 220, t0: -8.4, t1: 0.0, trig: 'time', at: T_QUAKE + 19 },
   ].map((g, i) => ({ ...g, id: i, open: -1 }));
   const h = PL.hanger, T = PL.tower;
   const hs = (k) => -T + k * h;
