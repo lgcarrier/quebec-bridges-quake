@@ -1,0 +1,21 @@
+{
+  "name": "quebec-bridges-quake",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 8240",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 8241",
+    "test:sim": "node tests/sim.test.mjs",
+    "test:browser": "node tests/browser.test.mjs",
+    "shots": "node tests/shots.mjs"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "vite": "^8.4.6"
+  }
+}
