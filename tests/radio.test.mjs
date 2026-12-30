@@ -50,7 +50,7 @@ async function openGame(mobile = false) {
   return page;
 }
 
-async function playing(page, id) {
+async function playing(page, id, buffered = false) {
   await page.waitForFunction(id => {
     const r = GAME.radio;
     return !r.open && r.id === id && r.status === 'playing' &&
@@ -69,7 +69,8 @@ async function playing(page, id) {
     source: tuner.currentSrc, duration: tuner.duration,
   }));
   assert(sample.duration >= T_HANDOFF + TIME_LIMIT, id + ' covers the full drive');
-  assert(sample.source.endsWith('/' + id + '.mp3'), 'tuned the expected station');
+  if (buffered) assert.match(sample.source, /^blob:/, 'local copy allows seeking without HTTP ranges');
+  else assert(sample.source.endsWith('/' + id + '.mp3'), 'tuned the expected station');
   console.log(id, sample.phase, 'game', sample.time.toFixed(2), 'radio', sample.position.toFixed(2));
   return sample;
 }
@@ -202,6 +203,26 @@ try {
   await phone.tap(sector('rock'));
   await playing(phone, 'rock');
   await phone.close();
+
+  // Some static hosts ignore Range and always return HTTP 200 with the entire file.
+  const full = await browser.newPage({ viewport: { width: 960, height: 540 } });
+  full.on('pageerror', e => errors.push(e.message));
+  await full.addInitScript(meterAudio);
+  await full.route('**/assets/radio/*.mp3', route => route.fulfill({
+    status: 200, contentType: 'audio/mpeg',
+    path: (process.argv[2] || 'dist') + new URL(route.request().url()).pathname,
+  }));
+  await load(full);
+  await full.click('#b-play');
+  assert((await playing(full, 'info', true)).position >= T_HANDOFF - .35);
+  await full.click('#b-radio');
+  await full.click(sector('talk'));
+  await playing(full, 'talk', true);
+  await full.keyboard.press('Escape');
+  await checkFrozen(full);
+  await full.keyboard.press('Escape');
+  await playing(full, 'talk', true);
+  await full.close();
   assert.deepEqual(errors, []);
   console.log('Radio audio, sync, wheel, settings and touch passed');
 } finally {

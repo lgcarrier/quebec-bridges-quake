@@ -23,6 +23,15 @@ export class Radio {
     this.volume = level >= 0 && level <= 1 ? level : .75;
     this.player = document.createElement('audio');
     this.player.preload = 'auto';
+    this.player.onloadedmetadata = () => {
+      // Some static hosts return the full MP3 for every Range request.
+      // Chrome then reports [0, 0] and every seek restarts the show.
+      const { seekable, currentSrc } = this.player;
+      if (!this.objectURL && !this.download && currentSrc && this.station.id !== 'off' &&
+          (!seekable.length || seekable.end(0) === 0)) {
+        this.bufferStation(currentSrc);
+      }
+    };
     this.player.onplaying = () => {
       if (!this.player.paused) this.status = 'playing';
     };
@@ -37,6 +46,10 @@ export class Radio {
 
   load() {
     this.pause();
+    this.download?.abort();
+    this.download = null;
+    if (this.objectURL) URL.revokeObjectURL(this.objectURL);
+    this.objectURL = null;
     const { id } = this.station;
     if (id === 'off') {
       this.status = 'off';
@@ -45,6 +58,28 @@ export class Radio {
     } else {
       this.status = 'loading';
       this.player.src = 'assets/radio/' + id + '.mp3';
+    }
+  }
+
+  async bufferStation(src) {
+    const controller = this.download = new AbortController();
+    this.request = null;
+    this.player.pause();
+    this.status = 'loading';
+    try {
+      const response = await fetch(src, { signal: controller.signal });
+      if (!response.ok) throw new Error('Station unavailable');
+      const file = await response.blob();
+      if (controller.signal.aborted) return;
+      this.objectURL = URL.createObjectURL(file);
+      this.player.src = this.objectURL;
+      this.download = null;
+      // The game may have advanced or paused while the file was loading.
+      if (this.playTime != null) this.play(this.playTime);
+    } catch {
+      if (controller.signal.aborted) return;
+      this.download = null;
+      this.status = 'unavailable';
     }
   }
 
@@ -78,6 +113,8 @@ export class Radio {
       ctx.createMediaElementSource(this.player).connect(this.fader).connect(master);
     }
     if (this.status === 'unavailable') this.load();
+    this.playTime = time;
+    if (this.download) return;
     if (Math.abs(this.player.currentTime - time) > .04) this.player.currentTime = time;
     const request = this.player.play();
     this.request = request;
@@ -87,6 +124,7 @@ export class Radio {
   }
 
   pause() {
+    this.playTime = null;
     // Dropping the pending request prevents a late AbortError from a previous
     // station or run from reporting a lost signal on the new one.
     this.request = null;
@@ -94,6 +132,8 @@ export class Radio {
   }
 
   sync(time) {
+    if (this.playTime == null) return;
+    this.playTime = time;
     const p = this.player;
     // Media keeps its own wall clock. Repair stalls and skips without
     // interrupting a seek already in flight or seeking on every frame.
