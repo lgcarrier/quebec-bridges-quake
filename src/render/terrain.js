@@ -184,6 +184,39 @@ export function terrainMaterial(tex, landmap, sunVis, world, far) {
   return m;
 }
 
+// A single bounding sphere for a whole shore intersects every view, including
+// the small moving shadow frustum. Split only the index buffers. Adjacent cells
+// still use identical positions and the normals from the complete terrain.
+export function addSectors(parent, mesh, width) {
+  const src = mesh.geometry, v = src.attributes.position, ix = src.index.array;
+  const cells = new Map();
+  const point = new THREE.Vector3();
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i], b = ix[i+1], c = ix[i+2];
+    const col = Math.floor(v.getX(a) / width), row = Math.floor(v.getZ(a) / width);
+    const key = row * 1024 + col;
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = { indices: [], bounds: new THREE.Box3() };
+      cells.set(key, cell);
+    }
+    cell.indices.push(a, b, c);
+    // Include the whole triangle, even for roofs overhanging a cell boundary.
+    for (let j = i; j < i + 3; j++) cell.bounds.expandByPoint(point.fromBufferAttribute(v, ix[j]));
+  }
+  for (const {indices, bounds} of cells.values()) {
+    const g = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(src.attributes)) g.setAttribute(name, attr);
+    g.setIndex(indices);
+    g.boundingBox = bounds;
+    g.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const part = new THREE.Mesh(g, mesh.material);
+    part.castShadow = mesh.castShadow;
+    part.receiveShadow = mesh.receiveShadow;
+    parent.add(part);
+  }
+}
+
 export function buildTerrain(hf, tex, landmap, world) {
   landmap.flipY = false; landmap.colorSpace = THREE.NoColorSpace; landmap.anisotropy = 8;
   landmap.minFilter = THREE.LinearMipmapLinearFilter; landmap.generateMipmaps = true;
@@ -198,6 +231,8 @@ export function buildTerrain(hf, tex, landmap, world) {
   const farMat = terrainMaterial(tex, landmap, sunVis, world, true);
   const farG = gridGeometry(hf, -world.far.size / 2, world.far.size / 2, world.far.size, world.far.size / (world.far.n - 1), world.near.size / 2 - 200, true);
   const farM = new THREE.Mesh(farG, farMat);
-  group.add(near1, near2, farM);
+  addSectors(group, near1, 512);
+  addSectors(group, near2, 1024);
+  addSectors(group, farM, world.far.size / 8);
   return { group, sunVis, materials: [nearMat, farMat] };
 }

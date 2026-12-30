@@ -1,11 +1,11 @@
 // Sun, sky dome and a height/aerial fog patched into every three.js material.
 import * as THREE from 'three';
-export const SUN_AZ = 232; // degrees from north, clockwise (SW): late-afternoon winter sun
-export const SUN_EL = 2.3; // degrees, matches the HDRI sun
+export const SUN_AZ = 258; // art-directed low sun, west-southwest
+export const SUN_EL = 8.5; // lift the key above the bridge parapet
 const az = THREE.MathUtils.degToRad(SUN_AZ), el = THREE.MathUtils.degToRad(SUN_EL);
 // world: X east, Z south
 export const SUN_DIR = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
-export const FOG = { color: new THREE.Color(0.30, 0.36, 0.48), sun: new THREE.Color(1.05, 0.62, 0.38), density: 0.00022, fall: 1 / 140, haze: 0.0000105 };
+export const FOG = { color: new THREE.Color(0.47, 0.42, 0.44), sun: new THREE.Color(1.05, 0.62, 0.38), density: 0.00038, fall: 1 / 140, haze: 0.0000105 };
 
 const glslVec = (v) => 'vec3(' + v.x.toFixed(5) + ',' + v.y.toFixed(5) + ',' + v.z.toFixed(5) + ')';
 export const FOG_GLSL = /* glsl */ `
@@ -72,6 +72,12 @@ export function makeSky(tex, info) {
       #include <common>
       #include <logdepthbuf_pars_fragment>
       ${FOG_GLSL}
+      float noise2(vec2 p) {
+        vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+        vec4 h = fract((vec4(0,1,113,114) + dot(i,vec2(1.,113.)))*.1031);
+        h *= h + 33.33; h = fract(h*(h+h));
+        return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
+      }
       vec3 decode(vec3 v) { return (exp2(v * log2(1.0 + uMax * uK)) - 1.0) / uK; }
       void main() {
         #include <logdepthbuf_fragment>
@@ -86,6 +92,16 @@ export function makeSky(tex, info) {
         vec3 col = mix(c, fogColor * 1.05, below * 0.85);
         col = applyAtmos(col, normalize(vView) * 2.6e4, fogColor) ;
         col = mix(c, col, 0.55 + 0.45 * smoothstep(0.25, -0.02, d.y));
+        // Layer sunlit cirrus over the HDR plate. Keep the low horizon rosy on the antisolar side.
+        float west = smoothstep(-.68,.97,dot(d,uSunDir));
+        float heat = exp(-max(0.,d.y)*5.);
+        vec2 p = d.xz / max(.035,d.y+.065) * vec2(2.1,1.1);
+        p += 0.10*noise2(p*4.);
+        float n = .39*noise2(p) + .26*noise2(p*2.07) + .16*noise2(p*4.23) + .1*noise2(p*9.) + .06*noise2(p*18.) + .03*noise2(p*36.);
+        float cloud = smoothstep(.44,.67,n) * smoothstep(.01,.1,d.y);
+        col *= mix(vec3(.18,.31,.5),vec3(1.,.62,.49), heat);
+        col += vec3(1.,.46,.19)*heat*(.48+west*2.22);
+        col = mix(col,vec3(.68,.42,.39)+vec3(1.,.49,.24)*heat*(.8+west*1.8),cloud*.78);
         col += vec3(0.6, 0.65, 0.8) * uFlash;
         gl_FragColor = vec4(col * uExposure, 1.0);
       }`,

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr-CA">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>Les Ponts — Séisme fictif à Québec</title>
-<meta name="description" content="Jeu 3D de navigateur : échappe-toi du pont Pierre-Laporte pendant un séisme fictif, avec le pont de Québec juste à côté." />
+<meta name="description" content="Traverse le pont Pierre-Laporte ou le pont de Québec en plein séisme fictif dans ce jeu de conduite 3D." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ctext y=%2214%22 font-size=%2214%22%3E%F0%9F%8C%89%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./src/style.css" />
 </head>
@@ -14,6 +14,7 @@
   <div id="hud-top">
     <div id="msg"></div>
     <div id="sub"></div>
+    <div id="lanes" hidden><span data-i="deck">Tablier</span><i></i><i></i><i></i><strong id="lip"></strong></div>
   </div>
   <div id="hud-left">
     <div class="big"><span id="kmh">0</span><small>km/h</small></div>
@@ -23,38 +24,132 @@
     <div class="row small"><span data-i="damage">Dommages</span></div>
   </div>
   <div id="hud-right">
-    <button id="b-cam" class="pill" title="C">🎥 <span id="camname">Poursuite</span></button>
-    <button id="b-mute" class="pill" title="M">🔊</button>
+    <button id="b-cam" class="pill" title="C" aria-keyshortcuts="C">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round">
+          <rect x="2" y="5.5" width="13" height="13" rx="2"/><path d="M15 10l7-4v12l-7-4z"/>
+        </g>
+      </svg>
+      <span data-i="k_cam" class="sr"></span>
+      <span id="camname">Poursuite</span>
+    </button>
+    <button id="b-mute" class="pill" title="M" aria-keyshortcuts="M" aria-pressed="true">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M2 9h4l6-5v16l-6-5H2z"/>
+          <path class="audible" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+          <path class="muted" d="M16 9l6 6m0-6l-6 6"/>
+        </g>
+      </svg>
+      <span data-i="k_mute" class="sr">Son</span>
+    </button>
     <button id="b-lang2" class="pill">EN</button>
+    <button id="b-pause" class="pill" aria-haspopup="dialog" aria-keyshortcuts="Escape">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 1h3.5v14H3zm6.5 0H13v14H9.5z"/></svg>
+      <span data-i="k_esc" class="keyboard">Échap</span><span data-i="pause" class="sr">Pause</span>
+    </button>
   </div>
   <div id="touch">
+    <button data-k="hand" class="hand" aria-label="Frein à main / Handbrake">Ⓟ</button>
     <div class="tl"><button data-k="left">◀</button><button data-k="right">▶</button></div>
     <div class="tr"><button data-k="brake" class="brk">⏷</button><button data-k="gas" class="gas">⏶</button></div>
   </div>
 </div>
-<div id="title" class="panel">
+<main id="title" class="panel">
   <div class="card">
-    <div class="kicker" data-i="kicker">Québec · fiction interactive</div>
+    <div class="kicker"><span data-i="kicker">Lévis → Québec</span> <span class="temp">−14 °C</span></div>
     <h1 data-i="title">Les Ponts</h1>
-    <p class="lead" data-i="lead">Ta voiture autonome traverse le pont Pierre-Laporte vers Québec au coucher du soleil, en janvier. Puis le sol se met à trembler.</p>
+    <p class="lead" data-i="lead">Rejoins la rive nord avant que le pont s’effondre.</p>
+    <fieldset class="routes">
+      <legend class="sr" data-i="route">Choisis ton pont</legend>
+      <label>
+        <input type="radio" name="route" id="route-pl" value="pl" checked>
+        <svg viewBox="0 0 162 54" aria-hidden="true">
+          <path d="M7 33Q23 26 34 6Q81 58 128 6Q139 26 155 33 M4 35Q81 30 158 35" stroke-width="2"/>
+          <path d="M34 3V48M128 3V48 M26 49H42 M120 49H136" stroke-width="3.4"/>
+          <path d="M15 29V34M21 24V34M27 17V34M42 14V33M48 19V33M54 23V33M60 26V33M66 29V33M72 31V33M90 31V33M96 29V33M102 26V33M108 23V33M114 19V33M120 14V33M135 17V34M141 24V34M147 29V34"/>
+          <path d="M5 37Q81 33 157 37"/>
+        </svg>
+        <span><b data-i="pl">Pont Pierre-Laporte</b><small data-i="plInfo">A-73 · Trois voies vers Québec</small></span>
+      </label>
+      <label>
+        <input type="radio" name="route" id="route-qb" value="qb">
+        <svg viewBox="0 0 162 54" aria-hidden="true">
+          <path d="M4 29H158 M7 29L35 8L63 24Q81 17 99 24L127 8L155 29 M7 31Q19 34 35 43Q49 34 63 31H99Q113 34 127 43Q143 34 155 31" stroke-width="2.3"/>
+          <path d="M35 9V49M127 9V49 M27 49H43 M119 49H135" stroke-width="3.2"/>
+          <path d="M8 29L14 23L21 36L28 13L35 42L42 12L49 36L56 20L63 31L68 22L74 31L81 21L88 31L94 22L99 31L106 20L113 36L120 12L127 42L134 13L141 36L148 23L154 29M21 36V19L34 29L21 35M49 36V16L35 29L49 36M113 36V16L127 29L113 36M141 36V19L127 29L141 36"/>
+        </svg>
+        <span><b data-i="qb">Pont de Québec</b><small data-i="qbInfo">175 · Circulation à double sens et train</small></span>
+      </label>
+    </fieldset>
     <div class="btns">
-      <button id="b-play" class="primary" data-i="play">Jouer</button>
+      <button id="b-play" class="primary" data-i="play" disabled>Jouer</button>
       <button id="b-lang" class="ghost">English</button>
+      <div id="loading" role="status" data-i="loading">Chargement des ponts…</div>
     </div>
-    <div id="loading" data-i="loading">Chargement du relief et des ponts…</div>
-    <ul class="keys">
-      <li><b>↑ ↓ ← →</b> / <b>WASD</b> <span data-i="k_drive">conduire, freiner, reculer</span></li>
-      <li><b>Espace</b> <span data-i="k_hand">frein à main</span> · <b>C</b> <span data-i="k_cam">caméra</span> · <b>R</b> <span data-i="k_retry">recommencer</span> · <b>M</b> <span data-i="k_mute">son</span></li>
-    </ul>
-    <p class="disc" data-i="disc">Fiction. Le séisme et les dommages sont entièrement imaginaires. Aucun lien avec des événements réels. Ne tente rien de tout ça sur la vraie route.</p>
-    <p class="credit" data-i="credit">Inspiré de « San Francisco: The Big One » (GPT AI Academy). Code, modèles et textes originaux. Données : OpenStreetMap, AWS Terrain Tiles, Poly Haven.</p>
+    <div class="meta">
+      <div class="keyboard">
+        <kbd>WASD</kbd> <span data-i="k_drive">Conduire</span>
+        <kbd>T</kbd> <span data-i="k_train">Vue du train</span>
+        <kbd data-i="k_esc">Échap</kbd> <span data-i="k_help">Menu</span>
+      </div>
+      <details>
+        <summary data-i="about">À propos</summary>
+        <p data-i="disc"></p>
+        <p class="credit" data-i="credit"></p>
+      </details>
+    </div>
   </div>
-</div>
+</main>
+<dialog id="pause" aria-labelledby="pause-heading">
+  <div class="card">
+    <div class="kicker"><span id="pause-pl" data-i="pl"></span><span id="pause-qb" data-i="qb" hidden></span></div>
+    <h2 id="pause-heading" data-i="pause">Pause</h2>
+    <div class="options">
+      <label>
+        <span>
+          <b id="deck-label" data-i="indicators"></b>
+          <small id="deck-hint" data-i="explain"></small>
+        </span>
+        <input id="opt-deck" type="checkbox" role="switch" aria-labelledby="deck-label" aria-describedby="deck-hint">
+      </label>
+      <label><span data-i="k_mute">Son</span><input id="opt-sound" type="checkbox" role="switch" checked></label>
+    </div>
+    <div class="btns">
+      <button id="b-resume" class="primary" data-i="resume" autofocus>Reprendre</button>
+      <button id="b-pause-retry" class="ghost" data-i="k_retry">Recommencer</button>
+    </div>
+    <div class="secondary">
+      <button id="b-home" data-i="choose">Changer de pont</button>
+      <button id="b-pause-lang" data-i="lang">English</button>
+    </div>
+    <section class="keyboard">
+      <h3 data-i="help">Commandes</h3>
+      <ul class="keys">
+        <li><kbd>WASD / ←↑↓→</kbd><span data-i="k_drive"></span></li>
+        <li><kbd data-i="k_space"></kbd><span data-i="k_hand"></span></li>
+        <li><kbd>C</kbd><span data-i="k_cam"></span></li>
+        <li><kbd>T</kbd><span data-i="k_train"></span></li>
+        <li><kbd>B</kbd><span data-i="k_back"></span> <small data-i="k_hold"></small></li>
+        <li><kbd>V</kbd><span data-i="k_other"></span> <small data-i="k_hold"></small></li>
+        <li><kbd>H</kbd><span data-i="k_hide"></span></li>
+        <li><kbd data-i="k_esc"></kbd><span data-i="resume"></span></li>
+        <li><kbd>R</kbd><span data-i="k_retry"></span></li>
+        <li><kbd>M</kbd><span data-i="k_mute"></span></li>
+      </ul>
+    </section>
+    <p class="mobile-hint" data-i="cameraHint"></p>
+  </div>
+</dialog>
 <div id="end" class="panel hidden">
   <div class="card">
     <h2 id="end-title"></h2>
     <p id="end-text" class="lead"></p>
-    <div class="btns"><button id="b-retry" class="primary" data-i="retry">Recommencer</button></div>
+    <div class="btns">
+      <button id="b-retry" class="primary" data-i="retry">Réessayer</button>
+      <button id="b-replay" class="ghost" data-i="replay">Revoir l’intro</button>
+    </div>
+    <div class="secondary"><button id="b-change" data-i="choose">Changer de pont</button></div>
   </div>
 </div>
 <script type="module" src="./src/main.js"></script>

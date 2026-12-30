@@ -1,4 +1,4 @@
-// Renderer, HDR composer (MSAA -> bloom -> grade -> AgX output -> grain), quality tiers + adaptive resolution.
+// Renderer, HDR composer (MSAA -> bloom -> grade -> ACES output -> grain), quality tiers + adaptive resolution.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -19,19 +19,19 @@ const GradeShader = {
     uniform sampler2D tDiffuse; uniform float uExposure, uShake, uFlash, uTime, uRed, uAspect; varying vec2 vUv;
     void main() {
       vec2 d = vUv - 0.5;
-      float ca = 0.0015 + uShake * 0.004;
+      float ca = 0.00012 + uShake * 0.0012;
       vec3 c;
       c.r = texture2D(tDiffuse, vUv - d * ca).r; c.g = texture2D(tDiffuse, vUv).g; c.b = texture2D(tDiffuse, vUv + d * ca).b;
       c *= uExposure;
-      // split tone: cool shadows, warm highlights (linear HDR before AgX)
+      // split tone: cool shadows, warm highlights (linear HDR before ACES)
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(c * vec3(0.92, 0.98, 1.1), c * vec3(1.06, 1.0, 0.9), smoothstep(0.05, 1.5, l));
+      c = mix(c * vec3(1.04, 1.0, 0.99), c * vec3(1.065, 1.0, 0.95), smoothstep(0.05, 1.5, l));
       c = max(c, vec3(0.0));
-      float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = max(mix(vec3(l2), c, 1.18), vec3(0.0)); // a little more colour
-      c = pow(c / 0.18, vec3(1.12)) * 0.18; // contrast around mid-grey
+      float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = max(mix(vec3(l2), c, 1.06), vec3(0.0)); // a little more colour
+      c = pow(c / 0.18, vec3(1.04)) * 0.18; // contrast around mid-grey
       // vignette + danger tint
       float v = smoothstep(0.95, 0.25, length(d * vec2(uAspect, 1.0) * 0.72));
-      c *= mix(0.55, 1.0, v);
+      c *= mix(0.75, 1.0, v);
       c = mix(c, c * vec3(1.6, 0.5, 0.45), uRed * (1.0 - v) * 0.8);
       c += vec3(0.9, 0.95, 1.1) * uFlash;
       gl_FragColor = vec4(c, 1.0);
@@ -60,7 +60,7 @@ export function createRenderer(canvas, tierIdx) {
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   return renderer;
 }
 
@@ -72,7 +72,7 @@ export class Post {
     this.composer = new EffectComposer(renderer, rt);
     this.render = new RenderPass(scene, camera);
     this.composer.addPass(this.render);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.6, 1.6);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.45);
     if (this.T.bloom) this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader); this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
@@ -96,8 +96,8 @@ export class Post {
     if (now - this.lastAdapt < 2.5 || this.frameTimes.length < 60) return false;
     const sorted = [...this.frameTimes].sort((a, b) => a - b); const med = sorted[Math.floor(sorted.length * 0.6)];
     let s = this.scale;
-    if (med > 1 / 50 && s > 0.55) s = Math.max(0.55, s * 0.85);
-    else if (med < 1 / 70 && s < 1) s = Math.min(1, s * 1.1);
+    if (med > 1 / 50 && s > 0.72) s = Math.max(0.72, s * 0.85);
+    else if (med < 1 / 58 && s < 1) s = Math.min(1, s * 1.1);
     if (s !== this.scale) { this.scale = s; this.lastAdapt = now; this.frameTimes.length = 0; this.resize(); return true; }
     this.lastAdapt = now; return false;
   }

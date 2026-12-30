@@ -1,6 +1,7 @@
 // OSM buildings (lit windows, snowy roofs), distant skyline + hand-placed landmarks, trees, streetlight glows.
 import * as THREE from 'three';
-import { inflate } from './terrain.js';
+import { addSectors, inflate } from './terrain.js';
+import { buildForest, loadCanopies } from './forest.js';
 
 const LAT0 = 46.745, LON0 = -71.288, KY = 111132, KX = 111320 * Math.cos(LAT0 * Math.PI / 180);
 export const enu = (lat, lon) => [(lon - LON0) * KX, (lat - LAT0) * KY];
@@ -111,65 +112,19 @@ function landmarks(hf, mat) {
   return list;
 }
 
-function treeGeometries() {
-  // conifer: three stacked cones, vertex-coloured with snow on the upper faces
-  const parts = [];
-  const tr = new THREE.CylinderGeometry(0.18, 0.25, 2.2, 5); tr.translate(0, 1.1, 0); parts.push([tr, [0.18, 0.13, 0.1]]);
-  [[3.0, 4.8, 1.6], [2.3, 4.2, 3.9], [1.5, 3.4, 6.1], [0.8, 2.4, 8.0]].forEach(([r, h, y]) => { const c = new THREE.ConeGeometry(r, h, 7, 1); c.translate(0, y + h / 2, 0); parts.push([c, null]); });
-  const P = [], N = [], Cc = [];
-  for (const [g0, col] of parts) {
-    const g = g0.toNonIndexed(); g.computeVertexNormals();
-    const p = g.attributes.position, n = g.attributes.normal;
-    for (let i = 0; i < p.count; i++) {
-      P.push(p.getX(i), p.getY(i), p.getZ(i)); N.push(n.getX(i), n.getY(i), n.getZ(i));
-      if (col) Cc.push(...col); else { const sn = n.getY(i) > 0.3 && Math.sin(p.getX(i) * 7.1 + p.getZ(i) * 5.3 + p.getY(i) * 3.3) > 0.55 ? 1 : 0; Cc.push(...(sn ? [0.62, 0.66, 0.72] : [0.035, 0.06, 0.045])); }
-    }
-  }
-  const con = new THREE.BufferGeometry();
-  con.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); con.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); con.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
-  // bare deciduous: crossed alpha-tested planes with a procedurally drawn branch silhouette
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 256; const x = cv.getContext('2d');
-  x.strokeStyle = '#4a4340'; x.lineCap = 'round';
-  let seed = 7; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const br = (px, py, ang, len, w, d) => { const ex = px + Math.cos(ang) * len, ey = py - Math.sin(ang) * len; x.lineWidth = w; x.beginPath(); x.moveTo(px, py); x.lineTo(ex, ey); x.stroke();
-    if (d > 0) { const k = 2 + (r() < 0.4 ? 1 : 0); for (let i = 0; i < k; i++) br(ex, ey, ang + (r() - 0.5) * 1.3, len * (0.62 + r() * 0.2), w * 0.66, d - 1); } };
-  br(128, 256, Math.PI / 2, 70, 9, 6);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const q1 = new THREE.PlaneGeometry(11, 11); q1.translate(0, 5.5, 0); const q2 = q1.clone().rotateY(Math.PI / 2);
-  const bare = new THREE.BufferGeometry().copy(q1); const merged = [q1, q2];
-  const Pm = [], Nm = [], Um = [];
-  for (const g of merged) { const gg = g.toNonIndexed(); const p = gg.attributes.position, uv = gg.attributes.uv; for (let i = 0; i < p.count; i++) { Pm.push(p.getX(i), p.getY(i), p.getZ(i)); Nm.push(0, 1, 0); Um.push(uv.getX(i), uv.getY(i)); } }
-  bare.setIndex(null); bare.setAttribute('position', new THREE.Float32BufferAttribute(Pm, 3)); bare.setAttribute('normal', new THREE.Float32BufferAttribute(Nm, 3)); bare.setAttribute('uv', new THREE.Float32BufferAttribute(Um, 2));
-  return { con, bare, tex };
-}
-
 export async function buildCity(hf, world, quality) {
   const group = new THREE.Group(); group.name = 'city';
-  const [bBuf, sBuf, tBuf, lBuf] = await Promise.all(['buildings', 'skyline', 'trees', 'lamps'].map((n) => inflate('data/' + n + '.bin')));
+  const [bBuf, sBuf, tBuf, lBuf, crowns] = await Promise.all([
+    ...['buildings', 'skyline', 'trees', 'lamps'].map(n => inflate('data/' + n + '.bin')), loadCanopies(),
+  ]);
   const mat = buildingMat();
   const blds = parseBuildings(bBuf, 4, false);
-  const near = buildMesh(blds, hf, { mat }); near.receiveShadow = true; near.castShadow = quality >= 2; near.frustumCulled = false; group.add(near);
+  const near = buildMesh(blds, hf, { mat });
+  near.receiveShadow = true;
+  near.castShadow = quality >= 2;
+  addSectors(group, near, 1024);
   const sky = parseBuildings(sBuf, 1, false).concat(landmarks(hf, mat));
   const skyM = buildMesh(sky, hf, { mat }); skyM.frustumCulled = false; group.add(skyM);
-  // trees
-  const tv = new DataView(tBuf); const nT = tBuf.byteLength / 6;
-  const { con, bare, tex } = treeGeometries();
-  const conM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  const bareM = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1, color: 0xb0a8a4 });
-  const counts = [0, 0]; for (let i = 0; i < nT; i++) counts[tv.getUint8(i * 6 + 4)]++;
-  const iCon = new THREE.InstancedMesh(con, conM, counts[0]), iBare = new THREE.InstancedMesh(bare, bareM, counts[1]);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  const c2 = [0, 0];
-  for (let i = 0; i < nT; i++) {
-    const x = tv.getInt16(i * 6, true) / 4, y = tv.getInt16(i * 6 + 2, true) / 4, k = tv.getUint8(i * 6 + 4), s = tv.getUint8(i * 6 + 5) / 100;
-    const h = hf.sample(x, y);
-    q.setFromAxisAngle(v.set(0, 1, 0), (i * 2.39996) % (Math.PI * 2));
-    const ss = k === 0 ? s * 1.25 : s * 1.1; sc.set(ss, ss * (0.9 + 0.2 * ((i * 0.618) % 1)), ss);
-    m4.compose(v.set(x, h - 0.3, -y), q, sc);
-    (k === 0 ? iCon : iBare).setMatrixAt(c2[k]++, m4);
-  }
-  iCon.castShadow = iBare.castShadow = quality >= 2; iCon.receiveShadow = true; iCon.frustumCulled = iBare.frustumCulled = false;
-  group.add(iCon, iBare);
   // streetlight glows
   const lf = new Float32Array(lBuf); const nL = lf.length / 3;
   const lp = new Float32Array(nL * 3), lc = new Float32Array(nL * 3);
@@ -202,5 +157,6 @@ export async function buildCity(hf, world, quality) {
   });
   const pts = new THREE.Points(lg, lm); pts.frustumCulled = false; pts.renderOrder = 5; group.add(pts);
   group.userData.glow = glowU;
+  buildForest(group, world, hf, tBuf, crowns, quality, glowU.uTime);
   return group;
 }

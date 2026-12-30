@@ -1,14 +1,15 @@
 // Pont de Québec: riveted cantilever K-truss on granite piers, road + rail deck, a freight train.
 // Bridge-local frame like pl.js (X = t, Y = up, Z = -s). Heights follow the published profile, stylised.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildTrain } from './train.js';
+import { portal } from './qbSign.js';
 
 export const QB = { susp: 97.5, cant: 274.5, anch: 426.9, deck: 48, half: 13.4 };
 export function chordY(s) {
   const a = Math.abs(s);
   if (a < QB.susp) { const k = a / QB.susp; return [46.5, 76.5 - 9 * k * k]; }
   if (a < QB.cant) { const k = (a - QB.susp) / (QB.cant - QB.susp); return [46.5 - 34.5 * Math.pow(k, 1.6), 62 + 42 * k]; }
-  if (a < QB.anch) { const k = (a - QB.cant) / (QB.anch - QB.cant); return [12 + 34.5 * Math.pow(k, 0.75), 104 - 38 * k]; }
+  if (a <= QB.anch) { const k = (a - QB.cant) / (QB.anch - QB.cant); return [12 + 34.5 * Math.pow(k, 0.75), 104 - 38 * k]; }
   return [46.5, 50];
 }
 function nodes() {
@@ -21,7 +22,7 @@ function nodes() {
 const sway = /* glsl */ `
   uniform float uDTime, uQuake;
 `;
-export function makeShake(mat, key, amp = 1) {
+export function makeShake(mat, key, amp = .38) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDTime = shakeUniforms.uDTime; sh.uniforms.uQuake = shakeUniforms.uQuake;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + sway).replace('#include <begin_vertex>', /* glsl */ `
@@ -37,20 +38,16 @@ export function makeShake(mat, key, amp = 1) {
       vec3 qd = vec3(
         uQuake * ${amp.toFixed(2)} * (0.9 * env + 0.6 * hk) * sin(1.83 * uDTime + qs * 0.006),
         uQuake * ${amp.toFixed(2)} * env * 0.9 * sin(2.61 * uDTime - qs * 0.017 + 0.4),
-        uQuake * ${amp.toFixed(2)} * 0.35 * hk * sin(1.21 * uDTime + 1.1));
+        0.);
       #ifdef USE_INSTANCING
         qd = inverse(mat3(instanceMatrix)) * qd;
       #endif
       transformed += qd;
-      #ifdef USE_MAP
+      #if defined(USE_MAP) && defined(USE_INSTANCING)
       {
-        #ifdef USE_INSTANCING
-          vec3 qn = normalize(mat3(instanceMatrix) * normal);
-        #else
-          vec3 qn = normal;
-        #endif
+        vec3 qn = normalize(mat3(instanceMatrix) * normal);
         vec2 tuv = abs(qn.x) > 0.6 ? qp.zy : abs(qn.y) > 0.6 ? qp.xz : qp.xy;
-        tuv *= 0.33;
+        tuv *= .82;
         vMapUv = tuv;
         #ifdef USE_NORMALMAP
           vNormalMapUv = tuv;
@@ -78,11 +75,24 @@ export function buildQB(tex) {
   const ns = nodes();
   // lattice/rivet look: weathered grey-green steel
   const steel = makeShake(new THREE.MeshStandardMaterial({ map: tex.metal_plate_diff, normalMap: tex.rusty_painted_metal_nor, roughnessMap: tex.rusty_painted_metal_rough,
-    color: new THREE.Color(0.50, 0.58, 0.53), metalness: 0.45, roughness: 1, normalScale: new THREE.Vector2(1.2, 1.2) }), 'qbsteel');
+    color: new THREE.Color(.83, 1.13, 1.46), metalness: .36, roughness: .93, normalScale: new THREE.Vector2(.38, .38) }), 'qbsteel');
   const geo = new THREE.BoxGeometry(1, 1, 1);
-  { // box UVs scaled per instance in shader would be nicer; world-ish triplanar is overkill: keep uv repeat via texture settings
-  }
-  const inst = new THREE.InstancedMesh(geo, steel, 4000);
+  const inst = new THREE.InstancedMesh(geo, steel, 4500);
+  const depth = makeShake(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'qbdepth');
+  const warm = makeShake(new THREE.MeshStandardMaterial({ color: 0x494740, roughness: .65, metalness: .21 }), 'qb-paint');
+  const lamp = makeShake(new THREE.MeshBasicMaterial({ color: new THREE.Color(7.2, 4.89, 2.14) }), 'qb-lights');
+  const fittings = new THREE.InstancedMesh(geo, warm, 4000);
+  const lights = new THREE.InstancedMesh(geo, lamp, 200);
+  const temp = new THREE.Matrix4(), zinc = new THREE.Color();
+  let nf = 0, nl = 0;
+  const part = (x, y, s, w, h, l, color = 0xa4aea6) => {
+    temp.makeScale(w, h, l).setPosition(x, y, -s);
+    if (color === 'bulb') lights.setMatrixAt(nl++, temp);
+    else {
+      fittings.setMatrixAt(nf, temp);
+      fittings.setColorAt(nf++, zinc.setHex(color));
+    }
+  };
   let i = 0; const V = (t, y, s) => new THREE.Vector3(t, y, -s); const H = QB.half;
   for (let k = 0; k < ns.length; k++) {
     const s = ns[k]; const [yb, yt] = chordY(s); const a = Math.abs(s);
@@ -92,54 +102,93 @@ export function buildQB(tex) {
       // verticals (posts): heavy over the piers
       const pw = Math.abs(a - QB.cant) < 1 ? 3.2 : 1.2 * heavy;
       member(inst, i++, V(t, yb, s), V(t, yt, s), pw, pw * 0.8);
+      // Flanged columns, paired splice plates, seams and bolt heads on the inside face.
+      const post = (w, z, width, depth) =>
+        member(inst, i++, V(t + side * w, yb, s + z), V(t + side * w, yt, s + z), depth, width);
+      for (const sign of [-1, 1]) post(-.4 * pw, sign * .46 * pw, .19 * pw, .12 * pw);
+      for (const y of [48.56, 51.27, (yb + yt) / 2]) {
+        part(t, y, s, pw * 1.09, .84, pw * 1.19, 0xb1b6ae);
+        for (const dz of [-.43, 0, .43]) {
+          for (const dy of [-.282, .282]) {
+            part(t - side * .548 * pw, y + dy, s + dz * pw, .088, .081, .081, 0xffead6);
+          }
+        }
+      }
+      // Shielded work lights along alternate cross-frames.
+      if (k % 2 === 0) {
+        part(side * 12.24, 54.6, s, 2.64, .16, .24, 0x7a7771);
+        part(side * 10.92, 54.42, s, .91, .225, 1.08);
+        part(side * 10.92, 54.28, s, .78, .081, .94, 'bulb');
+        member(inst, i++, V(t, 55.67, s), V(side * 11.19, 54.61, s), .086, .092);
+      }
       if (k < ns.length - 1) {
         const s2 = ns[k + 1]; const [yb2, yt2] = chordY(s2);
-        const susJoint = Math.abs(Math.abs((s + s2) / 2) - QB.susp) < 1;
+
         member(inst, i++, V(t, yt, s), V(t, yt2, s2), 1.5 * heavy, 1.3 * heavy);   // top chord (eyebar chain look)
         member(inst, i++, V(t, yb, s), V(t, yb2, s2), 2.0 * heavy + (a > QB.susp && a < QB.anch ? 0.8 : 0), 1.8 * heavy + 0.4); // bottom chord
-        if (!susJoint) {
+        {
           // K-bracing: from mid-height of the next post to both chords of this post
-          const sm = s2, ym = (yb2 + yt2) / 2;
           const kk = Math.abs(s2) > Math.abs(s); // point the K towards the pier
-          const [sa, sb, ya, yb_, ytb, yma] = kk ? [s, s2, yb, yb2, yt, ym] : [s2, s, yb2, yb, yt2, (yb + yt) / 2];
-          const midS = kk ? s2 : s; const midY = kk ? ym : (yb + yt) / 2;
+          const midS = kk ? s2 : s; const midY = kk ? (yb2 + yt2) / 2 : (yb + yt) / 2;
           const farS = kk ? s : s2; const [fb, ft] = kk ? [yb, yt] : [yb2, yt2];
           member(inst, i++, V(t, midY, midS), V(t, ft, farS), 0.8 * heavy, 0.7 * heavy);
           member(inst, i++, V(t, midY, midS), V(t, fb, farS), 0.8 * heavy, 0.7 * heavy);
           // sub-diagonals
-          member(inst, i++, V(t, (midY + ft) / 2, (midS + farS) / 2), V(t, ft, midS), 0.35, 0.35);
+          member(inst, i++, V(t, (midY + ft) / 2, (midS + farS) / 2), V(t, kk ? yt2 : yt, midS), .35, .35);
         }
+        if (side < 0) continue;
+        // The rail bridge has its own breakable stringers. Keep the centre
+        // clear below both road and rail where the deck can drop.
         // top & bottom laterals
         member(inst, i++, V(-H, yt, s), V(H, yt2, s2), 0.4, 0.4); member(inst, i++, V(H, yt, s), V(-H, yt2, s2), 0.4, 0.4);
-        if (yb < QB.deck - 3) { member(inst, i++, V(-H, yb, s), V(H, yb2, s2), 0.45, 0.45); member(inst, i++, V(H, yb, s), V(-H, yb2, s2), 0.45, 0.45); }
+        if (yb < QB.deck - 3 && Math.min(Math.abs(s),Math.abs(s2)) > 334) { member(inst, i++, V(-H, yb, s), V(H, yb2, s2), 0.45, 0.45); member(inst, i++, V(H, yb, s), V(-H, yb2, s2), 0.45, 0.45); }
         // floor stringers at deck level
-        for (const st of [-9, -3, 3, 9]) member(inst, i++, V(st, QB.deck - 1.6, s), V(st, QB.deck - 1.6, s2), 0.4, 1.3);
+        for (const st of [-12.25, -2.86, 10.61]) member(inst, i++, V(st, QB.deck - 1.6, s), V(st, QB.deck - 1.6, s2), 0.4, 1.3);
       }
     }
     // cross frames: floor beam, top strut, portal X
-    member(inst, i++, V(-H, QB.deck - 1.9, s), V(H, QB.deck - 1.9, s), 0.7, 1.8);
+    if (a > 344) member(inst, i++, V(-H, QB.deck - 1.9, s), V(H, QB.deck - 1.9, s), .7, 1.8);
+    else for (const side of [-1, 1]) {
+      member(inst, i++, V(side * H, 46.1, s), V(side * (side > 0 ? 10.71 : 12.03), 46.1, s), .67, 1.8);
+    }
     member(inst, i++, V(-H, yt, s), V(H, yt, s), 0.9, 0.9);
     if (yt - QB.deck > 10) {
       const yk = yt - Math.min(9, (yt - QB.deck) * 0.35);
       member(inst, i++, V(-H, yk, s), V(H, yt, s), 0.5, 0.5); member(inst, i++, V(H, yk, s), V(-H, yt, s), 0.5, 0.5);
       member(inst, i++, V(-H, yk, s), V(H, yk, s), 0.6, 0.6);
+      // Open-web portal tie with broad horizontal flanges and knee braces.
+      const bottom = yk - 1.18;
+      member(inst, i++, V(-H, bottom, s), V(H, bottom, s), .64, .16);
+      for (let k = 0; k < 28; k++) {
+        member(inst, i++, V(H * (k / 14 - 1), k % 2 ? yk : bottom, s),
+          V(H * ((k + 1) / 14 - 1), k % 2 ? bottom : yk, s), .22, .121);
+      }
+      for (const side of [-1, 1]) {
+        const inner = V(side * (H - 5.7), bottom, s);
+        const low = V(side * H, Math.max(53.2, bottom - 6.7), s);
+        member(inst, i++, low, inner, .48, .56);
+        member(inst, i++, V(side * H, (low.y + bottom) / 2, s),
+          V(side * (H - 2.85), bottom, s), .25, .26);
+      }
     }
-    if (yb < QB.deck - 6) { member(inst, i++, V(-H, yb, s), V(H, QB.deck - 2.5, s), 0.5, 0.5); member(inst, i++, V(H, yb, s), V(-H, QB.deck - 2.5, s), 0.5, 0.5); }
+    if (yb < QB.deck - 6 && a > 344) { member(inst, i++, V(-H, yb, s), V(H, QB.deck - 2.5, s), 0.5, 0.5); member(inst, i++, V(H, yb, s), V(-H, QB.deck - 2.5, s), 0.5, 0.5); }
   }
   inst.count = i; inst.castShadow = true; inst.receiveShadow = true; inst.frustumCulled = false;
-  inst.customDepthMaterial = makeShake(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'qbdepth');
+  inst.customDepthMaterial = depth;
   group.add(inst);
-  // deck slab, rail and roadway
-  {
-    const L = 2 * QB.anch + 60;
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(24.5, 0.5, L), makeShake(new THREE.MeshStandardMaterial({ map: tex.asphalt_02_diff, color: 0x6c6c70, roughness: 0.7 }), 'qbdeck'));
-    deck.position.y = QB.deck - 0.25; deck.receiveShadow = true; group.add(deck);
-    deck.material.map = tex.asphalt_02_diff;
-    const railM = makeShake(new THREE.MeshStandardMaterial({ color: 0x5a524c, roughness: 0.6, metalness: 0.6 }), 'qbrail');
-    const rails = []; for (const t of [-0.72, 0.72]) { const b = new THREE.BoxGeometry(0.12, 0.18, L); b.translate(t, QB.deck + 0.2, 0); rails.push(b); }
-    for (const t of [-4.0, 4.0, -12.2, 12.2]) { const b = new THREE.BoxGeometry(0.35, 1.0, L); b.translate(t, QB.deck + 0.5, 0); rails.push(b); }
-    group.add(new THREE.Mesh(mergeGeometries(rails), railM));
+  // Narrow catwalk east of the roadway. Repeating handrails, toe board and
+  // anchor shoes align on the near edge of the cantilever.
+  for (let s = -554; s < 555; s += 4) {
+    part(11.595, 47.91, s, 1.84, .34, 4, 0xe3e7ec);
+    part(12.397, 48.15, s, .11, .224, 4, 0x878786);
+    part(12.39, 48.78, s, .084, 1.38, .089, 0xd3d4ce);
+    for (const dy of [.57, .94, 1.456]) part(12.39, 48 + dy, s, .078, .073, 4, 0xe0e3dc);
   }
+  portal(group, part, makeShake);
+  fittings.count = nf; lights.count = nl;
+  fittings.receiveShadow = true;
+  group.add(fittings, lights);
+
   // granite piers
   {
     const gm = new THREE.MeshStandardMaterial({ map: tex.rustic_stone_wall_diff, normalMap: tex.rustic_stone_wall_nor, roughnessMap: tex.rustic_stone_wall_rough, color: 0xb9b2a6, roughness: 1 });
@@ -155,21 +204,12 @@ export function buildQB(tex) {
     };
     for (const sg of [-1, 1]) { pier(sg * QB.cant, 12.5, 33, 42); pier(sg * QB.anch, 46.2, 30, 14); }
   }
-  // freight train on the rail line (render-only, scripted)
-  {
-    const cars = new THREE.Group(); const bodyM = makeShake(new THREE.MeshStandardMaterial({ color: 0x3d2a22, roughness: 0.7, metalness: 0.3, map: tex.rusty_painted_metal_diff }), 'train');
-    const locoM = makeShake(new THREE.MeshStandardMaterial({ color: 0x1d2a3a, roughness: 0.45, metalness: 0.4 }), 'loco');
-    const geos = [], lgeo = [];
-    const loco = (z) => { const b = new THREE.BoxGeometry(3.1, 3.4, 21); b.translate(0, QB.deck + 2.7, z); lgeo.push(b); const c = new THREE.BoxGeometry(3.1, 1.0, 3); c.translate(0, QB.deck + 4.9, z - 8); lgeo.push(c); };
-    loco(0); loco(22);
-    for (let k = 0; k < 18; k++) { const z = 44 + k * 16.5; const b = new THREE.BoxGeometry(3.15, 3.6, 15.6); b.translate(0, QB.deck + 2.9, z); geos.push(b); const w = new THREE.BoxGeometry(2.4, 0.9, 13); w.translate(0, QB.deck + 0.75, z); geos.push(w); }
-    const train = new THREE.Group();
-    const m1 = new THREE.Mesh(mergeGeometries(lgeo), locoM), m2 = new THREE.Mesh(mergeGeometries(geos), bodyM);
-    m1.castShadow = m2.castShadow = true; train.add(m1, m2);
-    const hl = new THREE.Mesh(new THREE.CircleGeometry(0.35, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(12, 10, 7) }));
-    hl.position.set(0, QB.deck + 4.0, -10.55); hl.rotation.y = Math.PI; train.add(hl);
-    m1.frustumCulled = m2.frustumCulled = false;
-    group.add(train); group.userData.train = train;
-  }
+  const animate = buildTrain(group, makeShake);
+  group.userData.update = (time, intensity) => {
+    shakeUniforms.uDTime.value = time;
+    shakeUniforms.uQuake.value = intensity;
+    animate(time, intensity);
+  };
+  group.userData.update(0, 0);
   return group;
 }

@@ -67,3 +67,19 @@ export function deckY(s, t, time, I) {
   const o = deckDisp(s, t, time, I, { dy: 0, dl: 0 });
   return deckBaseY(s) + o.dy;
 }
+
+// Québec shares the road coordinates of the northbound carriageway. Its
+// road origin lies 3 m west of the truss centre, alongside the railway.
+export const QB_ROAD = { offset: -3, level: 48, start: -586, finish: 502 };
+export function roadDisp(route, s, t, time, I, out) {
+  if (route !== 'qb') return deckDisp(s, t, time, I, out);
+  const a = Math.abs(s);
+  const env = a < 97.5 ? 1 : a < 274.5 ? .25 + .75 * (274.5 - a) / 177 : .15;
+  out.dl = .38 * I * (.9 * env + .6 * 48 / 104) * Math.sin(1.83 * time + s * .006);
+  out.dy = .38 * I * env * .9 * Math.sin(2.61 * time - s * .017 + .4);
+  return out;
+}
+export const roadHeight = (route, s) => route === 'qb' ? QB_ROAD.level : deckBaseY(s);
+export function roadY(route, s, t, time, I) {
+  return roadHeight(route,s) + roadDisp(route,s,t,time,I,{}).dy;
+}

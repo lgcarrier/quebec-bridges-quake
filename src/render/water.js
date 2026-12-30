@@ -99,6 +99,12 @@ export class Water {
           float sunK = max(dot(normalize(vec3(nrm.x * 0.3, 1.0, nrm.y * 0.3)), ${'vec3(' + SUN_DIR.x.toFixed(4) + ',' + SUN_DIR.y.toFixed(4) + ',' + SUN_DIR.z.toFixed(4) + ')'}), 0.0);
           vec3 iceLit = iceAlb * (uSkyCol * 1.25 + uSunCol * sunK * 1.6) + refl * 0.04;
           vec3 col = mix(open, iceLit, ice);
+          if (rd<32. && rt>0. && rt<3.5) {
+            float crest=rd-(1.8+rt*5.1)+(g-.5)*1.45;
+            float froth=(1.-smoothstep(.32,1.5,abs(crest)))*(.42+g);
+            froth+=.74*(1.-smoothstep(-3.,.0,crest))*smoothstep(.32,.74,vn(wp*2.+rt));
+            col=mix(col,vec3(.93,.95,.98),clamp(froth*(1.-smoothstep(.0,3.5,rt)),0.,1.));
+          }
           col = applyAtmos(col, vView, fogColor);
           gl_FragColor = vec4(col, 1.0);
         }`,

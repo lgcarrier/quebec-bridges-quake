@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 8241",
     "test:sim": "node tests/sim.test.mjs",
+    "test:drive": "node tests/drive-keys.mjs",
     "test:browser": "node tests/browser.test.mjs",
     "shots": "node tests/shots.mjs"
   },
