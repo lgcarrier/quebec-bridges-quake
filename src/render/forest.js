@@ -1,6 +1,7 @@
 // Five original winter crown projections. Close to the driving corridor the
 // crossed fans have depth and bend with the wind. Distant crowns use 4 tris.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 
 export function loadCanopies() {
   const loader = new THREE.TextureLoader();
@@ -57,6 +58,7 @@ function ground(hf, x, y) {
 }
 
 function foliage(map, time, near) {
+  if (gpu) return gpu.foliageMaterial(map, time, near);
   const mat = new THREE.MeshLambertMaterial({
     map, side:THREE.DoubleSide, alphaTest:.34,
   });
@@ -80,17 +82,17 @@ function foliage(map, time, near) {
   return mat;
 }
 
-export function buildForest(group, world, hf, buffer, textures, quality, time) {
+export function buildForest(group, world, hf, buffer, textures, quality, time, onRoad, extra) {
   const data = new DataView(buffer), [cx,cy] = world.pl.c, [ux,uy] = world.pl.u;
   const sets = Array.from({length:10}, () => []);
   const random = i => (Math.imul(2654435761, i) >>> 0) / 4294967296;
   for (let i = 0; i < buffer.byteLength; i += 6) {
     const x = data.getInt16(i,true) * .25, y = data.getInt16(i+2,true) * .25;
     const h = ground(hf,x,y);
-    if (h < 1.25) continue;
+    if (h < 1.25 || onRoad(x,y)) continue;
     const bare = data.getUint8(i+4), size = data.getUint8(i+5) / 100;
     const along = (x-cx)*ux + (y-cy)*uy, lateral = (x-cx)*uy - (y-cy)*ux;
-    const distance = Math.hypot(lateral, Math.max(0,Math.abs(along)-690));
+    const distance = Math.hypot(Math.min(Math.abs(lateral),Math.abs(lateral-197)), Math.max(0,Math.abs(along)-690));
     const near = distance < (quality === 1 ? 72 : 175);
     const variant = bare ? 3 + Math.floor(2*random(i)) : Math.floor(3*random(i));
     sets[variant + (near ? 5 : 0)].push({ x, y, h, size, i });
@@ -102,11 +104,18 @@ export function buildForest(group, world, hf, buffer, textures, quality, time) {
         const depth = Math.sign(lateral)*(1.1+random(seed*7)*3.8);
         const tx = x + ux*offset + uy*depth, ty = y + uy*offset - ux*depth;
         const groundY = ground(hf,tx,ty);
-        if (groundY>4 && Math.abs(groundY-h)<3) sets[5 + (j === 2 ? 3 : 2)].push({
+        if (groundY>4 && !onRoad(tx,ty) && Math.abs(groundY-h)<3) sets[5 + (j === 2 ? 3 : 2)].push({
           x:tx, y:ty, h:groundY, size:size*(.18 + .31*random(seed*41)), i:seed,
         });
       }
     }
+  }
+  // Distant and intermediate infill shares the four-triangle forest batches.
+  for (let i=0; i<extra.length; i+=4) {
+    const x=extra[i],y=extra[i+1],bare=extra[i+2],size=extra[i+3],h=ground(hf,x,y);
+    if(h<1.25)continue;
+    const key=bare?3+Math.floor(2*random(i)):Math.floor(3*random(i));
+    sets[key].push({ x, y, h, size, i:i+buffer.byteLength });
   }
   const materials = textures.map(tex => {
     tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 2;
@@ -118,6 +127,8 @@ export function buildForest(group, world, hf, buffer, textures, quality, time) {
     if (!actors.length) continue;
     const mesh = new THREE.InstancedMesh(crown(variant,near), materials[+(variant>=3)][+near], actors.length);
     mesh.name = (near ? 'Roadside ' : 'Forest ') + variant;
+    const bend = gpu && near ? new THREE.InstancedBufferAttribute(new Float32Array(3 * actors.length), 3) : null;
+    if (bend) mesh.geometry.setAttribute('bend', bend);
     actors.forEach(({x,y,h,size,i},index) => {
       const width = size * (.91 + .19 * random(i*17));
       const height = size * (.92 + .13 * random(i*37));
@@ -125,7 +136,12 @@ export function buildForest(group, world, hf, buffer, textures, quality, time) {
       m4.scale(scale.set(width,height,width));
       m4.setPosition(x,h-.28*height,-y);
       mesh.setMatrixAt(index,m4);
-      const light = .83 + .28 * random(i*69);
+      if (bend) {
+        // Transform this tree's wind direction once, using the same scale and rotation as its branches.
+        const e = m4.elements;
+        bend.setXYZ(index, e[0]*.00046 + e[8]*.00022, e[2]*.00046 + e[10]*.00022, x*.051 - y*.084);
+      }
+      const light = .61 + .48 * random(i*69);
       mesh.setColorAt(index,tint.setRGB(light,light,light*(.92 + .17*random(i*83))));
     });
     mesh.castShadow = near && quality >= 2;

@@ -6,7 +6,7 @@ A browser driving game set on two bridges between Lévis and Québec City during
 
 The demo opens in the driver's seat, with Québec French by default and an English toggle. The public build can lag behind this checkout. Run the local build below to inspect the current version.
 
-The Boréal SUV has an animated driver, a live gauge cluster, a schematic route display and functional mirrors. The hands share a sculpted grip mesh with articulated wrists. Steering travel on screen is limited to about 64 degrees on either side of centre so both hands can stay on the rim. The traffic fleet uses three distance levels. Winter maintenance crews and pedestrians move on the protected service walks. The earthquake affects deck height under each tire, the driver's view and the traffic around you.
+The Boréal SUV has an animated driver, a live gauge cluster, a schematic route display and functional mirrors. The driver wears fitted suede gloves. Each grip rolls around the curved rim while the wrist flexes and the elbow moves with the turn. Steering travel on screen is limited to about 64 degrees on either side of centre so both hands can stay on the rim. The traffic fleet uses three distance levels. Winter maintenance crews and pedestrians move on the protected service walks. The earthquake affects deck height under each tire, the driver's view and the traffic around you.
 
 ## How to play
 
@@ -14,6 +14,20 @@ The Boréal SUV has an animated driver, a live gauge cluster, a schematic route 
 2. Watch brake lights, dust and cracks in the road. Sections of the road also collapse behind you. Waiting in a queue too long can cost you the crossing.
 3. Press **Esc** to pause the world and audio. **Indicateurs du tablier / Bridge deck indicators** is off by default. Turning it on shows the distance to damaged pavement and a symbol per lane. A cross warns of a break. An arrow means the slab is intact, but there can still be traffic. Your browser remembers this setting.
 4. Reach the north shore before the last aftershock. You lose if the SUV falls, takes too much damage or runs out of time. Use the pause or result menu to change bridges.
+
+## Graphics
+
+Choose **Moteur graphique / Renderer** on the title screen. The label next to the selector reports the actual renderer. Changing the selection reloads the page with the same bridge, language and quality settings. The browser remembers this choice. A URL parameter overrides it for that visit.
+
+| Mode | URL | Behaviour |
+|---|---|---|
+| Auto (default) | `?renderer=auto` | Tries hardware WebGPU first, with WebGL 2 as a fallback. |
+| WebGPU | `?renderer=webgpu` | Requests native WebGPU. If it cannot start, the menu reports the fallback to WebGL 2. |
+| WebGL 2 | `?renderer=webgl` | Uses the original GLSL renderer and skips the WebGPU download. |
+
+Use HTTPS or localhost for WebGPU. A lost GPU during play stops the game and offers a restart in WebGL 2. The restart begins a new run.
+
+The four bridge approaches are scenery. On the Québec side, the ramps climb past the Aquarium toward Sainte-Foy and boulevard Laurier. In Lévis they meet Route 132 and the Chaudière valley between Saint-Nicolas and Saint-Romuald. The playable decks retain their straight axes. Ramp tie-ins, grades, building heights and sign legends are approximate.
 
 ## Controls
 
@@ -33,11 +47,28 @@ The Boréal SUV has an animated driver, a live gauge cluster, a schematic route 
 | Hide or restore HUD | H | — |
 | Retry immediately | R | Retry on the result screen |
 | Watch the opening again | Shift + R | Replay intro on the result screen |
+| Tune the radio | Hold Q, aim with the mouse or use the wheel or arrow keys, then release Q | Tap the radio, then a station |
 | Sound on/off | M | 🔊 button |
 
 Use `?q=3` for high detail, `?q=2` for the regular desktop setting or `?q=1` for reduced rendering cost. Append `&fixed=1` to disable resolution changes during comparisons. Choose the Pont de Québec with `?bridge=qb`, or watch the optional opening drive with `?intro=1`. Other options include `?lang=en`, `?camera=hood` and `?bot=keys` for a scripted run. Reload without the bot option to drive yourself.
 
 Brake early for stopped traffic. A short press makes a small correction. Hold a direction for about 0.8 seconds at cruising speed to change one lane, then release. The steering assist straightens the SUV through the front tires. It never picks a lane for you. A deliberate handbrake slide, reverse and parking speeds use direct steering. The handbrake locks the rear tires. Crossing the shoulder slush can increase stopping distance. Hold the brake after stopping to engage reverse. The model uses a 120 Hz step, metres and seconds, an automatic six-speed transmission and four contact patches with load-sensitive combined grip. Its parameters are tuned for the game.
+
+### FM radio
+
+Choose **Avec l’intro / Play intro** to hear the whole broadcast. **Jouer / Play** joins it 21.5 seconds in, as you take the wheel. The first preset is **Vigie**. Both spoken programmes are in Québec French. The hosts feel the quake in their studios at 15 seconds, get separate reports that both bridges are collapsing, then react to aftershocks at 53 and 79 seconds. The shows are scripted fiction.
+
+| FM | Station | Programme |
+|---|---|---|
+| 91.3 | Vigie | Traffic and news with Marianne Roy |
+| 93.7 | Roc | Hard rock · Acier trempé |
+| 95.5 | Néon | Synthwave · Reflets sur le fleuve |
+| 98.1 | Rang | Country · La route des Érables |
+| 100.3 | Minuit | Jazz · Sous les remparts |
+| 103.9 | Bloc | Hip-hop · Basse-Ville |
+| 106.5 | La Jasette | Fred’s talk show from Limoilou |
+
+Opening the dial pauses the crossing and audio. Press **Esc** or tap **Annuler / Cancel** to keep your station. Tuning in joins the current moment in the programme. Choose the power symbol for engine and road sounds only. The pause menu has independent radio volume and optional radio captions in the interface language. Station, volume and caption settings persist locally.
 
 ### Finding a way through
 
@@ -60,12 +91,14 @@ Built by Louis-Guillaume Carrier-Bédard (@lgcarrier) with AI coding assistance.
 ## Data and asset attributions
 
 - **Map data © OpenStreetMap contributors**, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. Buildings, roads, woods, rail lines and bridge axes in `public/data/` are derived from OpenStreetMap. The derived data in `public/data/` is also made available under the ODbL.
+- The OSM-derived coordinates in `src/render/approaches.js`, `chaudiere.js`, `landmarks.js`, `shoreDetails.js` and `pylons.js` are also available under ODbL 1.0. [Québec’s interchange plans](https://www.quebec.ca/transports/infrastructures-projets/projets/projets-routiers/capitale-nationale/echangeurs-nord-ponts-pierre-laporte-quebec-reconstruction-amenagement) and satellite views of [Sainte-Foy](https://www.google.com/maps/@46.7511,-71.2922,621m/data=!3m1!1e3) and [Lévis](https://www.google.com/maps/@46.73964,-71.2867,621m/data=!3m1!1e3) served as visual references. The game contains no satellite tiles.
 - **Elevation: Terrain Tiles on AWS** (Registry of Open Data on AWS, https://registry.opendata.aws/terrain-tiles/), originally produced by Mapzen. They are built from public sources, including the Canadian Digital Elevation Model (© Government of Canada, Natural Resources Canada, Open Government Licence – Canada), SRTM (NASA), GMTED2010 (USGS) and ETOPO1 (NOAA). See the full source list: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - **Textures and sky: Poly Haven** (https://polyhaven.com), CC0. Used: `asphalt_02`, `concrete_wall_008`, `metal_plate`, `rock_face`, `rustic_stone_wall`, `rusty_painted_metal`, `snow_02` and the HDRI `industrial_sunset_02_puresky`. They were resized and re-encoded for the web.
 - **Characters and winter trees** use original generated face and foliage textures (`people.jpg`, `spruce.webp`, `hardwoods.webp`) from OpenAI ImageGen. The rigs, clothing, vehicle surfaces and cabin artwork are built locally. Driving behaviour draws on the author's Game Tycoon Auto experiments.
-- **Driver** — The hand mesh in `src/render/grip.bin` is built by `python3 tools/bake_hand.py` with NumPy and SciPy. The file is included in the game. This step is only needed when changing the sculpt.
+- **Driver** — The glove adapts the subdivision model from Overcast Rally to the Boréal wheel and winter sleeves. The baked mesh in `src/render/grip.bin` includes the five contact regions, panel colours, seams and occlusion. Run `python3 tools/bake_hand.py` with NumPy and SciPy only when changing the sculpt.
 - **Sound** — Original sound effects generated with OpenAI Sound. The three engine takes are trimmed, filtered and crossfaded into loops in `public/assets/motor/`. Web Audio mixes them using RPM, pedal load, shift timing and camera position. The horn, broken steel and concrete are spatialized samples in `public/assets/bridge/`. The road, wind, impacts and other cues use Web Audio.
 - **three.js** (MIT) for rendering.
+- **Radio** — Original instrumental music, fictional hosts and studio effects generated with OpenAI Sound. Each station has one 125-second programme in `public/assets/radio/`. A single media element streams the selected MP3 into the Web Audio mix. The playhead and `src/radioCaptions.js` use simulation seconds from the beginning of the intro. Keep the programme timings aligned with `src/sim/constants.js` when editing the scenario.
 
 ## Development
 
@@ -74,17 +107,26 @@ npm ci
 npm run dev            # http://127.0.0.1:8240
 npm run build          # static build in dist/
 npm run test:sim       # deterministic 120 Hz simulation tests (Node)
+node tests/shores.mjs  # baked land cover, skyline, bridge approaches and scenic traffic
+npm run test:renderers # mode selection, actual GPU backend and recovery
 npm run test:browser   # smoke test with locally installed Google Chrome
+npm run test:radio     # decoded audio, timing, controls, settings and touch
 npm run test:drive     # both keyboard routes in the packaged game
+npm run test:grip      # ten finger contacts and wrist flexion at 25 wheel angles
 npm run shots          # screenshots of named poses into qa-out/
 ```
 
-The browser checks require a build and a local Chrome installation. Set `CHROME_CHANNEL` to select a different Playwright browser channel. With the preview server running on port 8241, these capture a static comparison and two 30-second frame samples.
+The rendering paths share the same simulation, cameras, geometry and effect clocks. The native path loads `src/render/gpu/` on demand. It uses Three.js node materials, TSL and WGSL and combines the HDR scene, bloom, grading, ACES and grain in a render pipeline. The original path keeps its GLSL shaders and EffectComposer. Check `window.graphicsStatus` for the request, active renderer, readiness, fallback reason and device errors.
+
+The browser checks require a build and a local Chrome installation. Set `CHROME_CHANNEL` to select a different Playwright browser channel. Use `REQUIRE_WEBGPU=1 npm run test:renderers` to require a hardware adapter. Run `RENDERER=webgpu npm run test:drive` or `RENDERER=webgl npm run test:drive` to check both crossings on a specific renderer.
+
+With `npm run preview` running on port 8241, the commands below capture matching views and measure 30 seconds of driving at fixed and adaptive resolutions. Run measurements one at a time. The comparison scripts reject a fallback when a specific renderer is requested. Substitute `qb` for `pl` to measure the other bridge.
 
 ```bash
-node tests/inspect.mjs qa-out/after 8241 driver:9,chase:9,hood:20,driver:24 1600 900 2
-node tests/frames.mjs qa-out/perf/pl 8241 1600 900 pl
-node tests/frames.mjs qa-out/perf/qb 8241 1600 900 qb
+ARGS='&renderer=webgl' node tests/inspect.mjs qa-out/gl 8241 driver:22,chase:33,drone:38,train:39,driver:46 1280 720 2
+ARGS='&renderer=webgpu' node tests/inspect.mjs qa-out/gpu 8241 driver:22,chase:33,drone:38,train:39,driver:46 1280 720 2
+node tests/frames.mjs qa-out/perf/pl-gl 8241 1600 900 pl webgl
+node tests/frames.mjs qa-out/perf/pl-gpu 8241 1600 900 pl webgpu
 ```
 
 The gameplay seed is 1970. Vite simulates the opening 21.5 seconds for each crossing at build time. Play and Retry clone those states. Restart the development server after changing the opening simulation so its cached snapshots refresh. Shift + R plays the entire sequence from the start.
@@ -93,9 +135,11 @@ Static views seek via a scripted driver and use a seeded cosmetic random stream.
 
 `tools/` has the Python scripts that downloaded and baked the data. Raw downloads are not in the repository.
 
+The near land map is an opaque RGB data texture. Red stores roads, green stores built areas and blue stores woods. Storing a mask in alpha would erase independent channels during browser premultiplication. After rebaking, check the footprint centres in `src/render/landmarks.js` against the new data. They identify existing structures for added upper floors. The rendering code groups façades and roofs into district meshes, folds static neighbourhood shadows into the terrain sun mask and instances background cars separately from collision traffic.
+
 ## Known limitations
 
-The winter light is art-directed. All three mirrors sample different crops of one rear camera, with distant terrain omitted. The navigation display is schematic. The fingers keep a fixed grip as the wrists move. Four pedestrian identities repeat with fixed expressions. Distant buildings and traffic interiors use simplified geometry. The suspension, collisions and earthquake are game models. The freight train follows a timed derailment with gravity and individual release points. Under the roadway, bank and pier heights are approximate. The grip and stopping distances have no real-world safety application. Chrome tests cover desktop and an emulated touch viewport. Human difficulty, physical phones and other GPU families remain unverified.
+The winter light is art-directed. All three mirrors sample different crops of one rear camera, with distant terrain omitted. The navigation display is schematic. The fingers stay curled around the rim throughout the turn. The driver does not release or reposition either hand. Four pedestrian identities repeat with fixed expressions. Distant buildings and traffic interiors use simplified geometry. The suspension, collisions and earthquake are game models. The freight train follows a timed derailment with gravity and individual release points. Under the roadway, bank and pier heights are approximate. The grip and stopping distances have no real-world safety application. Chrome tests cover desktop and an emulated touch viewport. Human difficulty, physical phones and other GPU families remain unverified.
 
 ## License
 

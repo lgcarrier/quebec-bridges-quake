@@ -61,7 +61,7 @@ for (c, u, prof, half, lo, hi) in [(PL_C, PL_U, pl_deck, 17.0, PL_ANCH - 70, 130
 far_h = far - WATER_DEM
 far_h = np.where(far_h < 0.5, -2.0, far_h)
 
-# ---- landmap: R roads, G forest/wood, B water, A built-up ----
+# ---- landmap: opaque R roads, G built-up, B forest/wood ----
 def px(x, y):
     return ((x + NEAR/2) / NEAR * LM, (NEAR/2 - y) / NEAR * LM)
 def poly_px(geom):
@@ -109,7 +109,7 @@ for e in green:
 blds = json.load(open(os.path.join(RAW, 'buildings.json')))['elements']
 brecs = []
 for e in blds:
-    if 'geometry' not in e: continue
+    if 'geometry' not in e or e['tags'].get('building') == 'no': continue
     pts = np.array([enu(q['lat'], q['lon']) for q in e['geometry']])
     if len(pts) < 4: continue
     cx, cy = pts[:-1].mean(axis=0)
@@ -129,10 +129,10 @@ for e in blds:
     if np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(np.roll(p[:, 0], -1), p[:, 1]) < 0: p = p[::-1]
     brecs.append((p, min(hgt, 140.0), t.get('building', 'yes')))
     cv2.fillPoly(A, [ipts(poly_px(e['geometry']))], 255, cv2.LINE_AA, SH)
-# water channel from terrain mask (resampled)
-B = cv2.resize(water.astype(np.uint8)*255, (LM, LM), interpolation=cv2.INTER_LINEAR)
+# Keep the masks opaque. Browsers discard RGB values under zero alpha
+# during premultiplication. Water already comes from the elevation grid.
 A = cv2.dilate(A, np.ones((3, 3), np.uint8))
-lm = np.dstack([A, B, G, R])  # cv2 writes BGRA -> PNG RGBA = (R,G,B,A)
+lm = np.dstack([G, A, R])  # cv2 BGR -> RGB
 cv2.imwrite(os.path.join(OUT, 'landmap.png'), lm, [cv2.IMWRITE_PNG_COMPRESSION, 9])
 
 # ---- trees: jittered samples in wooded areas near the bridges ----

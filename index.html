@@ -11,6 +11,7 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud" class="hidden">
+  <div id="radio-subtitle"></div>
   <div id="hud-top">
     <div id="msg"></div>
     <div id="sub"></div>
@@ -82,14 +83,25 @@
         <span><b data-i="qb">Pont de Québec</b><small data-i="qbInfo">175 · Circulation à double sens et train</small></span>
       </label>
     </fieldset>
+    <div class="graphics">
+      <label for="graphicsBackend" data-i="renderer">Moteur graphique</label>
+      <select id="graphicsBackend" aria-describedby="graphics-active">
+        <option value="auto">Auto</option>
+        <option value="webgpu">WebGPU</option>
+        <option value="webgl">WebGL 2</option>
+      </select>
+      <span id="graphics-active" role="status"></span>
+    </div>
     <div class="btns">
       <button id="b-play" class="primary" data-i="play" disabled>Jouer</button>
+      <button id="b-intro" class="ghost" data-i="withIntro" disabled>Avec l’intro</button>
       <button id="b-lang" class="ghost">English</button>
       <div id="loading" role="status" data-i="loading">Chargement des ponts…</div>
     </div>
     <div class="meta">
       <div class="keyboard">
         <kbd>WASD</kbd> <span data-i="k_drive">Conduire</span>
+        <kbd>Q</kbd> <span data-i="k_radio">Radio</span>
         <kbd>T</kbd> <span data-i="k_train">Vue du train</span>
         <kbd data-i="k_esc">Échap</kbd> <span data-i="k_help">Menu</span>
       </div>
@@ -114,6 +126,12 @@
         <input id="opt-deck" type="checkbox" role="switch" aria-labelledby="deck-label" aria-describedby="deck-hint">
       </label>
       <label><span data-i="k_mute">Son</span><input id="opt-sound" type="checkbox" role="switch" checked></label>
+      <label for="radio-volume">
+        <span data-i="radioVolume">Volume de la radio</span>
+        <input type="range" id="radio-volume" min="0" max="100" step="1">
+        <output id="radio-value" for="radio-volume"></output>
+      </label>
+      <label><span data-i="radioSubs">Sous-titres de la radio</span><input id="radio-subs" type="checkbox" role="switch"></label>
     </div>
     <div class="btns">
       <button id="b-resume" class="primary" data-i="resume" autofocus>Reprendre</button>
@@ -128,6 +146,7 @@
       <ul class="keys">
         <li><kbd>WASD / ←↑↓→</kbd><span data-i="k_drive"></span></li>
         <li><kbd data-i="k_space"></kbd><span data-i="k_hand"></span></li>
+        <li><kbd>Q</kbd><span data-i="k_radio"></span> <small data-i="k_hold"></small></li>
         <li><kbd>C</kbd><span data-i="k_cam"></span></li>
         <li><kbd>T</kbd><span data-i="k_train"></span></li>
         <li><kbd>B</kbd><span data-i="k_back"></span> <small data-i="k_hold"></small></li>
@@ -136,6 +155,7 @@
         <li><kbd data-i="k_esc"></kbd><span data-i="resume"></span></li>
         <li><kbd>R</kbd><span data-i="k_retry"></span></li>
         <li><kbd>M</kbd><span data-i="k_mute"></span></li>
+        <li><kbd>⇧ R</kbd><span data-i="replay"></span></li>
       </ul>
     </section>
     <p class="mobile-hint" data-i="cameraHint"></p>
@@ -152,6 +172,10 @@
     <div class="secondary"><button id="b-change" data-i="choose">Changer de pont</button></div>
   </div>
 </div>
+<dialog id="graphics-failure" aria-labelledby="graphics-message">
+  <p id="graphics-message" data-i="gpuLost">Le moteur graphique s’est arrêté.</p>
+  <button id="b-recover" class="primary" data-i="restartGL">Relancer en WebGL 2</button>
+</dialog>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

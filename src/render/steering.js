@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { group, box, oval, mesh, tube, batch, V } from './trim.js';
-import { driverHand, skinMaterial } from './hands.js';
+import { group, box, oval, mesh, tube, batch } from './trim.js';
+import { driverHand, gloveMaterial, gripAngle, rimRadius } from './hands.js';
 const pi=Math.PI;
 const ring=(g,m,r,t,x,y,z,segments=48)=>mesh(g,m,new THREE.TorusGeometry(r,t,22,segments),x,y,z);
 
 // A trimmed rim, two rubberized wheel switches, and a recessed mountain emblem.
 function rim(w,m){
-  const r=.179;
+  const r=rimRadius;
   ring(w,m.black,r,.0188,0,0,0,112);
   const polar=(a,r,z)=>[Math.cos(a)*r,Math.sin(a)*r,z];
   for(const sign of [-1,1]){
@@ -18,12 +18,14 @@ function rim(w,m){
       const join=ring(w,m.darkMetal,.0193,.00085,...polar(a,r,0),24);
       join.rotation.set(-pi/2,0,a,'ZYX');
     }
-    oval(w,m.grip,sign*.151,.046,.001,.021,.035,.018,0,0,sign*-.35);
+    // Low thumb rest above the switch cluster, clear of the finger pads
+    // behind the rim as well as the palm rolling over its face.
+    oval(w,m.grip,sign*.155,.019,0,.014,.022,.011,0,0,sign*-.35);
     // sculpted spokes with metal reveals
-    box(w,m.alloy,.123,.059,.029,sign*.106,-.009,-.003,.013,0,0,sign*.19);
-    box(w,m.plastic,.121,.056,.03,sign*.107,-.012,0,.011,0,0,sign*.19);
-    box(w,m.lacquer,.078,.043,.013,sign*.115,-.011,.014,.006,0,0,sign*.19);
-    const buttons=group(w,sign*.115,-.011,.023,0,0,sign*.19);
+    box(w,m.alloy,.123,.059,.029,sign*.106,-.018,-.003,.013,0,0,sign*.19);
+    box(w,m.plastic,.121,.056,.03,sign*.107,-.021,0,.011,0,0,sign*.19);
+    box(w,m.lacquer,.078,.043,.013,sign*.115,-.020,.014,.006,0,0,sign*.19);
+    const buttons=group(w,sign*.115,-.020,.023,0,0,sign*.19);
     // Ribbed rocker with backlit cruise, lane and sound pictograms.
     for(const j of [-1,0,1]) {
       box(buttons,m.black,.021,.036,.008,j*.023,0,0,.002);
@@ -80,68 +82,29 @@ function rim(w,m){
   }
   ring(w,m.darkMetal,.031,.0008,0,0,.0498);
   batch(w);
+  // Local occlusion follows the grip around the wheel. It falls off
+  // sooner on the inside edge where only the thumb wraps the leather.
+  const leather=w.children.find(part=>part.material===m.grip).geometry;
+  const p=leather.attributes.position, color=new Uint8Array(3*p.count);
+  for(let i=0;i<p.count;i++){
+    const x=Math.abs(p.getX(i)), y=p.getY(i);
+    const along=(Math.atan2(y,x)-gripAngle)*r;
+    const inside=1-THREE.MathUtils.smoothstep(Math.hypot(x,y),r-.024,r-.006);
+    const d=Math.abs(along-.009*inside);
+    const shade=1-.73*(1-THREE.MathUtils.smoothstep(d,.034-.019*inside,.054-.014*inside));
+    color.fill(255*shade,3*i,3*i+3);
+  }
+  leather.setAttribute('color',new THREE.BufferAttribute(color,3,true));
+  m.grip.vertexColors=true;
 }
 
-// A curved taper with varying cross section. Rings are in the plane spanned
-// by the local side vector and its cross product with the path tangent.
-function loft(parent,mat,rows,side=[1,0,0],soft=0) {
-  const curve = new THREE.CatmullRomCurve3(rows.map(p=>V(...p.slice(0,3))));
-  const count=(rows.length-1)*4, ringSize=20;
-  const p=[],uv=[],index=[];
-  for(let k=0;k<=count;k++){
-    const t=k/count,i=Math.min(Math.floor(k/4),rows.length-2),f=k/4-i;
-    const a=rows[i],b=rows[i+1];
-    const center=curve.getPoint(t), tan=curve.getTangent(t), up=tan.clone().cross(V(...side)).normalize();
-    const axis=up.clone().cross(tan);
-    for(let j=0;j<=ringSize;j++){
-      const u=j/ringSize, theta=u*2*pi;
-      const fold=1+soft*(Math.sin(t*29+2*Math.sin(theta*2))+.55*Math.sin(t*45-theta*3));
-      const pt=center.clone().addScaledVector(axis,Math.cos(theta)*fold*(a[3]+(b[3]-a[3])*f))
-        .addScaledVector(up,Math.sin(theta)*fold*(a[4]+(b[4]-a[4])*f));
-      p.push(...pt.toArray()); uv.push(u,t);
-      if(k&&j) { const d=p.length/3-1,c=d-1,B=d-ringSize-1,A=B-1; index.push(A,B,c,c,B,d); }
-    }
-  }
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3)); geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  geo.setIndex(index); geo.computeVertexNormals(); return mesh(parent,mat,geo);
-}
-function arm(parent,m,s,geometry,skin){
-  const hold=driverHand(parent,m,s,geometry,skin);
-  const sleeve=group(parent);
-  // Local -Y joins the moving wrist to an elbow anchored beside the seat.
-  loft(sleeve,m.coatEdge,[[0,.014,0,.016,.013],[0,.011,0,.032,.029],
-    [0,.008,0,.036,.032],[0,-.011,0,.04,.037],[0,-.036,0,.044,.042]],[1,0,0],.023);
-  for(let i=0;i<4;i++){
-    const edge=mesh(sleeve,m.coatEdge,new THREE.TorusGeometry(.036+i*.001,.0016,8,42),0,.008-.004*i,0,pi/2);
-    edge.scale.y=.91;
-  }
-  loft(sleeve,m.coat,[[0,.001,0,.035,.035],[0,.001,0,.048,.046],
-    [0,-.003,0,.051,.047],[0,-.018,0,.049,.044],[0,-.042,0,.048,.049],
-    [0,-.048,0,.052,.054],[0,-.072,0,.058,.059],[0,-.079,0,.055,.055],
-    [0,-.089,0,.059,.061],[0,-.134,0,.063,.064],[0,-.23,0,.071,.074],
-    [0,-.36,0,.078,.078]],[1,0,0],.042);
-  for(const y of [-.008,-.034]){
-    const seam=mesh(sleeve,m.coatEdge,new THREE.TorusGeometry(.05,.00155,8,48),0,y,0,pi/2);
-    seam.scale.y=.94;
-    for(let i=0;i<47;i++){
-      const a=i*2*pi/47;
-      box(sleeve,m.hemp,.0039,.0005,.00062,.0515*Math.cos(a),y,.0485*Math.sin(a),0,0,-a-pi/2);
-    }
-  }
-  batch(sleeve);
-  const down=V(0,-1,0), end=V(s*.30,-.35,.22), direction=V();
-  return (angle,time)=>{
-    hold(angle,time,sleeve.position);
-    direction.subVectors(end,sleeve.position); sleeve.scale.y=direction.length()/.36;
-    sleeve.quaternion.setFromUnitVectors(down,direction.normalize());
-  };
-}
 export function steering(root,m,geometry) {
   const column=group(root,-.38,1.121,-.354,-.32);
-  const wheel=group(column); rim(wheel,m);
-  const skin=skinMaterial();
-  const left=arm(column,m,-1,geometry,skin),right=arm(column,m,1,geometry,skin);
+  const wheel=group(column);
+  wheel.name='Steering wheel';
+  rim(wheel,m);
+  const glove=gloveMaterial();
+  const left=driverHand(wheel,m,-1,geometry,glove),right=driverHand(wheel,m,1,geometry,glove);
   let previousTime=-1,previousSteer=0;
   return (steer,time)=>{
     // Progressive steering ratio keeps both grips planted even at parking lock.
@@ -155,6 +118,6 @@ export function steering(root,m,geometry) {
       wheel.rotation.z+=THREE.MathUtils.clamp((target-wheel.rotation.z)*response,-dt*5.9,dt*5.9);
     }
     previousTime=time; previousSteer=steer;
-    left(wheel.rotation.z,time); right(wheel.rotation.z,time);
+    left(wheel.rotation.z); right(wheel.rotation.z);
   };
 }

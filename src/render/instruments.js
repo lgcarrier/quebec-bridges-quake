@@ -16,9 +16,9 @@ function lcd(w, h) {
   const material = new THREE.MeshBasicMaterial({ map, color: new THREE.Color(.88,.9,.92), fog:false });
   return { cvs, ctx, material, map };
 }
-function text(g, msg, x, y, size, color=white, align='center', weight=600) {
+function text(g, msg, x, y, size, color=white, align='center', weight=600, maxWidth=g.canvas.width) {
   g.fillStyle=color; g.font=weight+' '+size+'px "Helvetica Neue", Arial, sans-serif';
-  g.textAlign=align; g.textBaseline='middle'; g.fillText(msg,x,y);
+  g.textAlign=align; g.textBaseline='middle'; g.fillText(msg,x,y,maxWidth);
 }
 function line(g, points, width, color) {
   g.beginPath(); for(const [x,y] of points) g.lineTo(x,y);
@@ -126,6 +126,29 @@ function lens(g) {
   gradient.addColorStop(.395,'#f8f8ff03');gradient.addColorStop(1,'#95b6d000');
   g.fillStyle=gradient;g.fillRect(0,0,g.canvas.width,g.canvas.height);
 }
+
+// The lower half of the map can be below the driver's sightline. Keep the
+// station in the header and reserve the lower corner for programme details.
+function drawRadio(n, radio, fr) {
+  const { name, fm='', genre, title, muted, status }=radio;
+  const off=status==='off', live=status==='playing' && !muted;
+  const frequency=fr?fm.replace('.',','):fm;
+  const state=off?(fr?'Radio éteinte':'Radio off')
+    :muted?(fr?'Son coupé':'Muted')
+    :status==='unavailable'?(fr?'Signal perdu':'No signal')
+    :status==='loading'?(fr?'Chargement…':'Loading…'):'';
+  const tone=live?bronze:'#b4c3cc';
+  field(n,441,5,327,48,12,live?'#482b15':'#24323b');
+  text(n,state || name+'  '+frequency,605,31,35,tone,'center',700,306);
+  if(off) return;
+  field(n,644,310,360,210,22,'#101924ef');
+  text(n,'FM  '+frequency,678,356,40,tone,'left');
+  if(live){
+    for(const [i,h] of [16,28,41,25,35].entries()) field(n,905+i*13,376-h,8,h,3,bronze);
+  }
+  text(n,live?genre:name,678,419,30,ice,'left',600,298);
+  text(n,title,678,472,32,white,'left',600,298);
+}
 export function instruments(){
   const panel=lcd(1280,448), nav=lcd(1024,540), bg=lcd(1280,448);
   const charts={pl:mapArt(false),qb:mapArt(true)};
@@ -134,8 +157,8 @@ export function instruments(){
   arc(g,640,193,139,pi,2*pi,12,'#354957');
   text(g,'km/h',640,214,26);
   text(g,'−14 °C',872,53,25);
-  let tick=-1, navTick=-1, lang='', route, signs;
-  function update(S, language){
+  let tick=-1, navTick=-1, lang='', route, signs, station, status, muted, programme;
+  function update(S, language, radio){
     const c=S.car, t=S.time, now=Math.floor(t*24), auto=S.autopilot;
     const remaining=S.winS-c.s, qb=S.route==='qb';
     const speed=Math.round(Math.abs(c.vx)*3.6), dist=Math.max(0,Math.round(remaining));
@@ -162,15 +185,18 @@ export function instruments(){
       panel.map.needsUpdate=true; tick=now;
     }
     const refresh=Math.floor(t*5);
-    if(refresh!==navTick || refreshAll) {
+    if(refresh!==navTick || refreshAll || station!==radio?.id || status!==radio?.status
+        || muted!==radio?.muted || programme!==radio?.title) {
       const n=nav.ctx; n.drawImage(charts[S.route],0,0);
       const k=THREE.MathUtils.clamp(remaining/(S.winS-(qb?QB_ROAD.start:START_S)),0,1);
       n.save(); n.translate(...routePoint(k,qb)); n.rotate(c.psi-.375);
       n.beginPath(); n.moveTo(0,-32); n.lineTo(23,21); n.lineTo(0,12); n.lineTo(-23,21); n.closePath();
       n.fillStyle='#37aeef'; n.fill(); n.lineWidth=5; n.strokeStyle='white'; n.stroke(); n.restore();
       field(n,0,0,1024,58,0,'#10151b');
-      text(n,(qb?'175':'A-73')+'   /   '+(fr?'NORD':'NORTH'),410,31,29,white,'center');
-      text(n,'−14 °C      5G     '+time,982,31,24,white,'right');
+      text(n,(qb?'175':'A-73')+'  /  '+(fr?'NORD':'NORTH'),315,31,29,white,'center');
+      text(n,'−14 °C   5G   '+time,1000,31,24,white,'right');
+      if(radio) drawRadio(n,radio,fr);
+      station=radio?.id; status=radio?.status; muted=radio?.muted; programme=radio?.title;
       n.save(); n.translate(644,0);
       field(n,0,72,360,222,22,'#101924ef');
       if(warning){

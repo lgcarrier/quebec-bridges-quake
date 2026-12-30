@@ -1,6 +1,7 @@
 // Absolute-time particles allow inspection of any frame and a clean restart.
 // Billboards carry one of three responses: mist, hot filings and foamy rings.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 
 function plumeSheet() {
   // Tileable irregular density for vapour and the crumbling edges of each plume.
@@ -35,8 +36,9 @@ function emitter(group, data, additive, start = 33, end = 56) {
   };
   attr('place', 4, 0); attr('motion', 4, 4); attr('life', 4, 8); attr('tint', 4, 12);
   g.instanceCount = data.length;
-  const material = new THREE.ShaderMaterial({
-    uniforms: { clock: { value: 0 }, density: { value: additive ? null : (sheet ??= plumeSheet()) } },
+  const density = additive ? null : (sheet ??= plumeSheet());
+  const material = gpu ? gpu.sprayMaterial(additive, density) : new THREE.ShaderMaterial({
+    uniforms: { clock: { value: 0 }, density: { value: density } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     vertexShader: /* glsl */`
@@ -94,6 +96,9 @@ function emitter(group, data, additive, start = 33, end = 56) {
       }`,
   });
   const obj = new THREE.Mesh(g, material);
+  // The first splash and train plume share a density texture. Upload it
+  // with both blending modes during the offscreen driver pass.
+  obj.userData.warmPlume = true;
   obj.frustumCulled = false; obj.renderOrder = additive ? 26 : 16;
   group.add(obj);
   return time => {

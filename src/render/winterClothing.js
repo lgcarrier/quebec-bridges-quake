@@ -2,6 +2,7 @@
 // The 2 x 2 face atlas is an original generated albedo. Tile UVs follow the cheeks,
 // nose and chin, blending to the ear colour before the edge of the projection.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 
 const PI = Math.PI, { sin, cos } = Math;
 const { smoothstep, clamp } = THREE.MathUtils;
@@ -25,6 +26,7 @@ export const joints = [
 ];
 
 export function peopleMaterial(atlas) {
+  if (gpu) return gpu.winterFabric(atlas);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: atlas, roughness: .79 });
   mat.customProgramCacheKey = () => 'people-winter';
   mat.onBeforeCompile = (sh) => {

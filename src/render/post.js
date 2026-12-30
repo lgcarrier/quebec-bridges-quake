@@ -1,5 +1,6 @@
 // Renderer, HDR composer (MSAA -> bloom -> grade -> ACES output -> grain), quality tiers + adaptive resolution.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -19,19 +20,16 @@ const GradeShader = {
     uniform sampler2D tDiffuse; uniform float uExposure, uShake, uFlash, uTime, uRed, uAspect; varying vec2 vUv;
     void main() {
       vec2 d = vUv - 0.5;
-      float ca = 0.00012 + uShake * 0.0012;
+      float ca = uShake * 0.00045;
       vec3 c;
       c.r = texture2D(tDiffuse, vUv - d * ca).r; c.g = texture2D(tDiffuse, vUv).g; c.b = texture2D(tDiffuse, vUv + d * ca).b;
-      c *= uExposure;
-      // split tone: cool shadows, warm highlights (linear HDR before ACES)
+      // Open the lower midtones without tinting the snow or lifting black.
+      c = max(c * uExposure, vec3(0.));
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(c * vec3(1.04, 1.0, 0.99), c * vec3(1.065, 1.0, 0.95), smoothstep(0.05, 1.5, l));
-      c = max(c, vec3(0.0));
-      float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = max(mix(vec3(l2), c, 1.06), vec3(0.0)); // a little more colour
-      c = pow(c / 0.18, vec3(1.04)) * 0.18; // contrast around mid-grey
+      c *= 1.0 + .065 * (1.0 - smoothstep(.018, .24, l));
       // vignette + danger tint
-      float v = smoothstep(0.95, 0.25, length(d * vec2(uAspect, 1.0) * 0.72));
-      c *= mix(0.75, 1.0, v);
+      float v = 1.0 - smoothstep(0.25, 0.95, length(d * vec2(uAspect, 1.0) * 0.72));
+      c *= mix(0.86, 1.0, v);
       c = mix(c, c * vec3(1.6, 0.5, 0.45), uRed * (1.0 - v) * 0.8);
       c += vec3(0.9, 0.95, 1.1) * uFlash;
       gl_FragColor = vec4(c, 1.0);
@@ -48,7 +46,7 @@ const GrainShader = {
       gl_FragColor = c; }`,
 };
 
-export function createRenderer(canvas, tierIdx) {
+export function createWebGL(canvas) {
   let renderer;
   const base = { canvas, antialias: false, powerPreference: 'high-performance', stencil: false };
   try { renderer = new THREE.WebGLRenderer({ ...base, reversedDepthBuffer: true }); } catch (e) { renderer = null; }
@@ -56,35 +54,42 @@ export function createRenderer(canvas, tierIdx) {
     renderer?.dispose();
     renderer = new THREE.WebGLRenderer({ ...base, logarithmicDepthBuffer: true });
   }
+  return renderer;
+}
+
+export function configureRenderer(renderer) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  return renderer;
 }
 
 export class Post {
   constructor(renderer, scene, camera, tier) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.tier = tier; this.T = TIERS[tier];
+    if (gpu) Object.assign(this, gpu.createPipeline(renderer, scene, camera, this.T));
+    else this.setupWebGL(renderer, scene, camera);
+    this.scale = 1; this.frameTimes = []; this.lastAdapt = 0;
+    this.resize();
+  }
+  setupWebGL(renderer, scene, camera) {
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.T.msaa });
     rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
     this.composer = new EffectComposer(renderer, rt);
     this.render = new RenderPass(scene, camera);
     this.composer.addPass(this.render);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.45);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.145, 0.5, 1.55);
     if (this.T.bloom) this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader); this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
     this.grain = new ShaderPass(GrainShader); this.composer.addPass(this.grain);
-    this.scale = 1; this.frameTimes = []; this.lastAdapt = 0;
-    this.resize();
   }
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, this.T.dpr) * this.scale;
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
+    if (!gpu) { this.composer.setPixelRatio(dpr); this.composer.setSize(w, h); }
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.grade.uniforms.uAspect.value = w / h;
     this.pixel = { w: Math.floor(w * dpr), h: Math.floor(h * dpr) };

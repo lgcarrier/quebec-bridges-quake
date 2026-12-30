@@ -1,3 +1,4 @@
+import { rendererInfo } from './renderer-info.mjs';
 // Headless wall-clock delivery, including the driver's seat, traffic and handoff.
 // Excludes startup and capture readbacks. Run against a static preview server.
 import { chromium } from 'playwright-core';
@@ -8,20 +9,20 @@ await mkdir(out,{recursive:true});
 const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL || 'chrome',args:['--mute-audio','--ignore-gpu-blocklist']});
 try {
   const route=process.argv[6]==='qb' ? 'qb' : 'pl';
+  const mode=process.argv[7] || 'auto';
+  if (!['auto','webgl','webgpu'].includes(mode)) throw new Error('Invalid renderer');
   for(const adaptive of [false,true]) {
     const p=await browser.newPage({viewport:{width:w,height:h}});
     const errors=[];
     p.on('pageerror', e=>errors.push(String(e)));
     p.on('console', m=>{if(m.type()==='error')errors.push(m.text().slice(0,500));});
     const start=Date.now();
-    await p.goto('http://127.0.0.1:'+port+'/?q=2&bot=keys&camera=driver&bridge='+route+(adaptive?'':'&fixed=1'));
+    await p.goto('http://127.0.0.1:'+port+'/?q=2&bot=keys&camera=driver&bridge='+route+'&renderer='+mode+(adaptive?'':'&fixed=1'));
     await p.waitForFunction(()=>window.GAME?.ready||window.GAME?.error,null,{timeout:120000});
     const readyMs=Date.now()-start;
+    const info=await p.evaluate(rendererInfo);
     await p.keyboard.press('Enter');
-    const run=await p.evaluate(async()=>{
-      const gl=GAME.renderer.getContext();
-      const ext=gl.getExtension('WEBGL_debug_renderer_info');
-      const renderer=ext&&gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+    const run=await p.evaluate(async info=>{
       const samples=[],scales=[];
       let previous=await new Promise(requestAnimationFrame),start=previous;
       let minTris=Infinity,maxTris=0,maxCalls=0;
@@ -36,11 +37,11 @@ try {
         }
         previous=t;
       }
-      return {renderer, agent:navigator.userAgent, dpr:devicePixelRatio, scales, end:GAME.stats(), minTris,maxTris,maxCalls,samples};
-    });
+      return {...info, agent:navigator.userAgent, dpr:devicePixelRatio, scales, end:GAME.stats(), minTris,maxTris,maxCalls,samples};
+    },info);
     const sorted=run.samples.slice().sort((a,b)=>a-b), n=sorted.length;
     const round=n=>+n.toFixed(3);
-    const summary={route,adaptive,readyMs,n,fps:round(n*1000/sorted.reduce((a,b)=>a+b)),p50:sorted[Math.floor(n*.5)],p95:sorted[Math.floor(n*.95)],p99:sorted[Math.floor(n*.99)],max:sorted.at(-1),over16ms67:round(sorted.filter(x=>x>16.67).length/n),over25ms:sorted.filter(x=>x>25).length};
+    const summary={route,backend:info.backend,adaptive,readyMs,n,fps:round(n*1000/sorted.reduce((a,b)=>a+b)),p50:sorted[Math.floor(n*.5)],p95:sorted[Math.floor(n*.95)],p99:sorted[Math.floor(n*.99)],max:sorted.at(-1),over16ms67:round(sorted.filter(x=>x>16.67).length/n),over25ms:sorted.filter(x=>x>25).length};
     console.log(summary,run.renderer,run.scales,run.end,errors);
     await writeFile(out+'/'+(adaptive?'adaptive':'fixed')+'.json',JSON.stringify({summary,...run,errors},null,2));
     if(errors.length) process.exitCode=1;

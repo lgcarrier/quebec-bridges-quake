@@ -1,6 +1,7 @@
 // Rive Nord, a fictional freight operator. All measurements in metres above the
 // rail head. Positive z is the direction of travel. One instanced batch per car type.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -148,6 +149,11 @@ function carGeometry(type) {
 // A planar water reflection renders with a second camera under the river.
 // Cull submerged triangles there as well, so they cannot reflect above water.
 export function waterline(material) {
+  if (gpu) {
+    const dry = gpu.positionWorld.y.greaterThanEqual(0);
+    material.maskNode = material.maskNode ? material.maskNode.and(dry) : dry;
+    return;
+  }
   const previous = material.onBeforeCompile, key = material.customProgramCacheKey();
   material.onBeforeCompile = function (sh, r) {
     previous.call(this, sh, r);
@@ -166,7 +172,9 @@ export function waterline(material) {
 }
 
 export function rollingStock(group, cars) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .56, metalness: .29 });
+  const Standard = gpu ? gpu.MeshStandardNodeMaterial : THREE.MeshStandardMaterial;
+  const Basic = gpu ? gpu.MeshBasicNodeMaterial : THREE.MeshBasicMaterial;
+  const material = new Standard({ vertexColors: true, roughness: .56, metalness: .29 });
   waterline(material);
   const batches = {};
   for (const type of new Set(cars.map(c => c.type))) {
@@ -178,7 +186,7 @@ export function rollingStock(group, cars) {
     batches[type] = mesh;
   }
   const lights = new THREE.Group();
-  const marker = new THREE.MeshBasicMaterial({ color: new THREE.Color(20, 13, 6) });
+  const marker = new Basic({ color: new THREE.Color(20, 13, 6) });
   waterline(marker);
   for (const sign of [-1, 1]) {
     for (const [x, y, z, r] of [[.166, .509, 9.776, .124], [1.222, -.597, 10.068, .138]]) {
@@ -192,7 +200,7 @@ export function rollingStock(group, cars) {
   ink.fillStyle = '#fff7e8'; ink.textAlign = 'center';
   ink.font = '900 182px Arial'; ink.fillText('6142', 508, 200);
   const plate = new THREE.CanvasTexture(canvas); plate.colorSpace = THREE.SRGBColorSpace; plate.anisotropy = 4;
-  const m = new THREE.MeshStandardMaterial({ map: plate, emissiveMap: plate, emissive: 0x777777 });
+  const m = new Standard({ map: plate, emissiveMap: plate, emissive: 0x777777 });
   waterline(m);
   for (const sign of [-1,1]) {
     const number = new THREE.Mesh(new THREE.PlaneGeometry(1.24, .307), m);

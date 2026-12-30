@@ -1,6 +1,7 @@
 // Near traffic shares the player's physical paint shader, with independently batched
 // tinted panes. The lower LODs keep the same dimensions, lights and collision centres.
 import * as T from 'three';
+import { gpu } from './backend.js';
 import { CAR, TYPES, rng } from '../sim/sim.js';
 import { roadDisp, roadY } from '../sim/constants.js';
 import { WORLD } from './frame.js';
@@ -210,8 +211,9 @@ function bridgeReflection(shader) {
 }
 
 export function vehicleMaterial() {
-  const mat = new T.MeshPhysicalMaterial({ clearcoat: 1, clearcoatRoughness: .113, envMapIntensity: 1.23 });
   const atlas = markings(), salt = weathering(), livery = fleetLivery(), graphics = fleetGraphics();
+  if (gpu) return gpu.coachworkMaterial(atlas, salt, livery, graphics);
+  const mat = new T.MeshPhysicalMaterial({ clearcoat: 1, clearcoatRoughness: .113, envMapIntensity: 1.23 });
   mat.customProgramCacheKey = () => 'coachwork';
   mat.onBeforeCompile = sh => {
     bridgeReflection(sh);
@@ -335,6 +337,7 @@ export function vehicleMaterial() {
 }
 
 function glassMaterial() {
+  if (gpu) return gpu.glazingMaterial();
   const glass = new T.MeshStandardMaterial({ color: 0x1a2631, roughness: .088, metalness: .13,
     transparent: true, opacity: .64, depthWrite: false, envMapIntensity: 1.68, side: T.DoubleSide });
   glass.forceSinglePass = true;
@@ -359,7 +362,7 @@ function glassMaterial() {
 function contactShadows(parent, capacity, uniforms) {
   const geo = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   geo.setAttribute('aContact', new T.InstancedBufferAttribute(new Float32Array(capacity*4),4));
-  const mat = new T.ShaderMaterial({
+  const mat = gpu ? gpu.contactMaterial(uniforms) : new T.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms,
     vertexShader: /* glsl */ `
       varying vec2 vUv, vDeck; flat varying vec4 vContact;
@@ -442,7 +445,7 @@ export class VehicleSet {
   }
   begin(s, time, car, route='pl', remoteFocus=null) {
     this.remoteFocus = remoteFocus;
-    if (this.route !== route) this.contact.material.needsUpdate = true;
+    if (!gpu && this.route !== route) this.contact.material.needsUpdate = true;
     this.route = route;
     this.contact.material.uniforms = route==='qb' ? qbUniforms : deckUniforms;
     this.s = s; this.time = time;
@@ -509,9 +512,11 @@ export function buildHero(mat) {
     uState: { value: new T.Vector4(1, 0, 0, 0) },
     uWheels: { value: Array.from({ length: 4 }, () => new T.Vector3()) },
   };
-  const m = mat.clone();
-  m.customProgramCacheKey = () => 'hero-suv';
-  m.onBeforeCompile = (sh, r) => { Object.assign(sh.uniforms, uni); mat.onBeforeCompile(sh, r); };
+  const m = gpu ? gpu.heroMaterial(mat, uni) : mat.clone();
+  if (!gpu) {
+    m.customProgramCacheKey = () => 'hero-suv';
+    m.onBeforeCompile = (sh, r) => { Object.assign(sh.uniforms, uni); mat.onBeforeCompile(sh, r); };
+  }
   const { solid, glazing } = coachwork('suv', 0, true);
   const mesh = new T.Mesh(solid, m); mesh.name = 'Boréal'; mesh.castShadow = mesh.receiveShadow = true;
   const windows = new T.Mesh(glazing, glassMaterial());

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { finishes, batch, group, mesh, box, oval, panel, tube } from './trim.js';
 import { loadGrip } from './hands.js';
 import { steering } from './steering.js';
@@ -163,7 +164,9 @@ function shell(g,m) {
 }
 function mirrors(g,m,tier) {
   // One wide-angle rear camera. Each convex side lens crops its own flank.
-  const rt=new THREE.WebGLRenderTarget(...[[512,144],[896,252],[1280,360]][tier-1],{type:THREE.HalfFloatType});
+  const rt=new THREE.RenderTarget(...[[512,144],[896,252],[1280,360]][tier-1],{type:THREE.HalfFloatType});
+  // The rear camera writes to a top-left-origin render target on WebGPU.
+  if (gpu) { rt.texture.repeat.y=-1; rt.texture.offset.y=1; }
   const glass=new THREE.MeshBasicMaterial({map:rt.texture,color:0xe5e9ec,fog:false});
   const mirror=group(g,-.031,1.53,-.535,.055,-.215,.017);
   box(mirror,m.shadow,.145,.146,.182,0,.113,-.093,.031,.48);
@@ -184,15 +187,18 @@ function mirrors(g,m,tier) {
   camera.layers.set(1);
   const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.054,Math.PI,0,'YXZ'));
   let previous=-1;
-  return function reflect(renderer,scene,car,t){
+  return function reflect(renderer,scene,car,t,shadow){
     if(t>=previous && t-previous < 1/[15,30,60][tier-1]-.001) return;
     camera.position.set(0,1.42,1.48); car.localToWorld(camera.position);
     car.getWorldQuaternion(camera.quaternion).multiply(q);
     const old=renderer.getRenderTarget(), shadows=renderer.shadowMap.autoUpdate;
+    const updateSun=shadow.autoUpdate;
+    shadow.autoUpdate=false;
     renderer.shadowMap.autoUpdate=false;
     try {
       renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene,camera); previous=t;
     } finally {
+      shadow.autoUpdate=updateSun;
       renderer.setRenderTarget(old); renderer.shadowMap.autoUpdate=shadows;
     }
   };
@@ -207,7 +213,7 @@ export async function buildCockpit(tier){
   batch(cabin);
   windscreen(root);
   const steer=steering(root,m,await handMesh);
-  root.userData.update=(S,lang)=>{ steer(S.car.steer,S.time); lcd.update(S,lang); };
+  root.userData.update=(S,lang,radio)=>{ steer(S.car.steer,S.time); lcd.update(S,lang,radio); };
   return root;
 }
 

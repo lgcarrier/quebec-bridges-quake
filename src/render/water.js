@@ -1,5 +1,6 @@
 // St. Lawrence in January: drifting ice floes, dark open leads with a planar reflection.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { FOG_GLSL, fogUniforms, FOG, SUN_DIR } from './atmosphere.js';
 
 export class Water {
@@ -7,7 +8,8 @@ export class Water {
     this.renderer = renderer;
     this.scale = opts.scale ?? 0.5;
     this.enabled = opts.reflect !== false;
-    this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
+    const Target = gpu ? THREE.RenderTarget : THREE.WebGLRenderTarget;
+    this.rt = new Target(4, 4, { type: THREE.HalfFloatType, samples: 0 });
     this.rt.texture.generateMipmaps = false;
     this.cam = new THREE.PerspectiveCamera();
     this.texMat = new THREE.Matrix4();
@@ -19,7 +21,7 @@ export class Water {
       uSunCol: { value: new THREE.Color(1.0, 0.55, 0.32) }, uQuake: { value: 0 }, uRipple: { value: new THREE.Vector4(0, 0, -100, 0) },
       fogColor: { value: FOG.color }, ...fogUniforms,
     };
-    const mat = new THREE.ShaderMaterial({
+    const mat = gpu ? gpu.riverMaterial(this.uniforms, SUN_DIR) : new THREE.ShaderMaterial({
       uniforms: this.uniforms, fog: false,
       vertexShader: /* glsl */ `
         varying vec3 vWP; varying vec3 vView;
@@ -35,74 +37,83 @@ export class Water {
         #include <common>
         #include <logdepthbuf_pars_fragment>
         ${FOG_GLSL}
-        vec2 h22(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
-        float h21(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
-        float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-        // voronoi: returns (F1, F2-F1 edge distance, cell id hash)
+        // Integer lattice keeps the same floes in the two renderers.
+        vec2 riverHash(vec2 p) {
+          uvec2 i = uvec2(ivec2(p));
+          uint q = (i.x * 0x8da6b343u) ^ (i.y * 0xd8163841u);
+          q = (q ^ (q >> 16u)) * 0x7feb352du;
+          q ^= q >> 15u;
+          return vec2(q & 65535u, q >> 16u) / 65536.;
+        }
+        vec2 riverNoise(vec2 p) {
+          vec2 i = floor(p), f = smoothstep(vec2(0.), vec2(1.), fract(p));
+          return mix(mix(riverHash(i), riverHash(i + vec2(1, 0)), f.x),
+                     mix(riverHash(i + vec2(0, 1)), riverHash(i + 1.), f.x), f.y);
+        }
+        // F2-F1 is sufficient for a chipped ice margin and saves a second cell search.
         vec3 voro(vec2 p) {
-          vec2 n = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0; vec2 id = vec2(0); vec2 mr = vec2(0);
+          vec2 n = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0; vec2 id = vec2(0);
           for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(i, j); vec2 o = h22(n + g); o = 0.5 + 0.42 * sin(6.2831 * o);
-            vec2 r = g + o - f; float d = dot(r, r);
-            if (d < d1) { d2 = d1; d1 = d; id = n + g; mr = r; } else if (d < d2) d2 = d;
+            vec2 g = vec2(i, j);
+            vec2 r = g + 0.11 + 0.78 * riverHash(n + g) - f;
+            float d = dot(r, r);
+            if (d < d1) { d2 = d1; d1 = d; id = n + g; } else d2 = min(d2, d);
           }
-          // proper edge distance
-          float md = 8.0;
-          for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
-            vec2 g = vec2(i, j); vec2 o = h22(n + g); o = 0.5 + 0.42 * sin(6.2831 * o);
-            vec2 r = g + o - f;
-            if (dot(mr - r, mr - r) > 0.00001) md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
-          }
-          return vec3(sqrt(d1), md, h21(id));
+          return vec3(sqrt(d1), sqrt(d2) - sqrt(d1), riverHash(id + vec2(53., -17.)).x);
         }
         void main() {
           #include <logdepthbuf_fragment>
-          float dist = length(vView);
           vec2 wp = vWP.xz;
-          vec2 adv = wp - uFlow * uTime * 1.35;
-          // large-scale coverage: leads and dense pack
-          float cov = 0.5 + 0.38 * (vn(adv * 0.0021) - 0.5) * 2.0 + 0.12 * (vn(adv * 0.011) - 0.5);
-          vec3 v1 = voro(adv / 26.0);
-          vec3 v2 = voro(adv / 7.0 + 13.7);
-          float px = dist * 0.0012 + 0.0005; // footprint (cells per pixel-ish)
-          float fade = smoothstep(0.012, 0.06, px * 26.0 / 26.0);
-          float ice1 = step(1.0 - cov, v1.z);
-          float brash = step(0.45, v2.z) * smoothstep(0.35, 0.7, cov);
-          float edge = v1.y * 26.0; // metres to floe edge
-          float ice = max(ice1 * smoothstep(0.25, 1.2, edge), brash * smoothstep(0.1, 0.5, v2.y * 7.0) * 0.85);
-          ice = mix(ice, clamp(cov * 0.92, 0.0, 1.0), fade);
-          // ripples on open water + quake rings
           float t = uTime;
-          vec2 q = wp * 0.08;
-          vec2 nrm = vec2(vn(q + t * 0.3) - vn(q + vec2(5.2, 1.3) - t * 0.25), vn(q * 2.3 + vec2(1.7, 9.2) + t * 0.5) - vn(q * 2.1 - t * 0.4)) * 0.35;
+          // Metres per pixel, including foreshortening. Filter each scale independently.
+          float px = min(20., max(length(dFdx(wp)), length(dFdy(wp))));
+          float detail = 1. - smoothstep(.23, 1.25, px);
+          float fade = smoothstep(2., 13., px);
+          vec2 adv = vec2(dot(wp, uFlow) - t * 1.35, dot(wp, vec2(-uFlow.y, uFlow.x)));
+          float cov = .65 * riverNoise(adv * vec2(.009, .025) + vec2(13.1, 20.5)).x
+                    + .35 * riverNoise(adv * vec2(.035, .07) + vec2(.6, 5.1)).x;
+          vec2 broad = riverNoise(adv * vec2(.11, .21));
+          vec2 fine = mix(vec2(.5), riverNoise(adv * vec2(.7, 1.3)), detail);
+          float g = .6 * broad.x + .4 * fine.x;
+          vec2 drift = adv + vec2(6., 3.) * (broad - .5) + (fine - .5);
+          vec3 v1 = voro(drift / vec2(23., 14.));
+          vec3 v2 = voro(drift / vec2(6., 4.) + 13.7);
+          float edge = v1.y * 7. + .56 * (fine.x - .5);
+          float sheet = smoothstep(.54, .59 + .021 * px, cov + .31 * (v1.z - .5) + .17 * (g - .5) - .21 * v1.x)
+                      * smoothstep(.11, .40 + .6 * px, edge);
+          float brash = smoothstep(.54, .69, cov + .38 * (v2.z - .5) + .42 * (g - .5) - .18 * v2.x)
+                      * smoothstep(.04, .19 + .6 * px, v2.y * 2.);
+          float ice = mix(max(sheet, .87 * brash), .82 * smoothstep(.32, .84, cov), fade);
+          // Broad chop and wind ripples have different speeds and wavelengths.
+          vec2 nrm = (riverNoise(adv * vec2(.28, .53) + t * vec2(.12, .21)) - .5) * .19
+                   + (riverNoise(adv * vec2(1.6, 3.9) + t * vec2(1.4, -.78)) - .5) * .16 * detail;
+          nrm *= 1. - .78 * fade;
           float rd = length(wp - uRipple.xy); float rt = uTime - uRipple.z;
           float ring = sin(rd * 0.35 - rt * 9.0) * exp(-abs(rd - rt * 25.0) * 0.02) * exp(-rt * 0.25) * step(0.0, rt);
           nrm += normalize(wp - uRipple.xy + 0.001) * ring * 0.15 * uRipple.w;
           nrm += vec2(sin(wp.x * 0.05 + t * 3.1), cos(wp.y * 0.06 - t * 2.7)) * 0.05 * uQuake;
           vec3 N = normalize(vec3(nrm.x, 1.0, nrm.y));
           vec3 V = normalize(cameraPosition - vWP);
-          float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+          float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
           // reflection
           vec4 rc = uTexMat * vec4(vWP, 1.0);
-          vec2 ruv = rc.xy / rc.w + nrm * 0.035 * (1.0 - fade * 0.7);
+          vec2 ruv = rc.xy / rc.w + nrm * 0.035;
           vec3 R = reflect(-V, N);
           vec3 skyR = mix(uHorizon, uSkyCol, smoothstep(0.0, 0.35, R.y));
           skyR += uSunCol * pow(max(dot(R, ${'vec3(' + SUN_DIR.x.toFixed(4) + ',' + SUN_DIR.y.toFixed(4) + ',' + SUN_DIR.z.toFixed(4) + ')'}), 0.0), 220.0) * 6.0;
           vec3 refl = mix(skyR, texture2D(tReflect, ruv).rgb, uReflOn);
-          vec3 waterCol = vec3(0.012, 0.022, 0.03);
+          vec3 waterCol = vec3(0.009, 0.021, 0.031);
           vec3 open = mix(waterCol, refl, fres);
           // ice: lit by sky + low sun, snow-dusted, darker slush rims
-          float g = vn(wp * 0.7) * 0.5 + vn(wp * 3.1) * 0.3 + v2.x * 0.2;
-          vec3 iceAlb = mix(vec3(0.55, 0.62, 0.7), vec3(0.85, 0.9, 0.97), smoothstep(0.3, 0.8, g));
-          iceAlb = mix(iceAlb, vec3(0.32, 0.38, 0.45), (1.0 - smoothstep(0.3, 2.2, edge)) * ice1 * 0.7);
-          float sunK = max(dot(normalize(vec3(nrm.x * 0.3, 1.0, nrm.y * 0.3)), ${'vec3(' + SUN_DIR.x.toFixed(4) + ',' + SUN_DIR.y.toFixed(4) + ',' + SUN_DIR.z.toFixed(4) + ')'}), 0.0);
-          vec3 iceLit = iceAlb * (uSkyCol * 1.25 + uSunCol * sunK * 1.6) + refl * 0.04;
+          float snow = mix(.48, smoothstep(.22, .79, g) * (.55 + .45 * sheet * smoothstep(.22, 1.1, edge)), 1. - fade);
+          vec3 iceAlb = mix(vec3(.21, .32, .42), vec3(.84, .89, .94), snow);
+          float sunK = max(dot(normalize(vec3((fine.x - .5) * .22, 1., (fine.y - .5) * .22)), ${'vec3(' + SUN_DIR.x.toFixed(4) + ',' + SUN_DIR.y.toFixed(4) + ',' + SUN_DIR.z.toFixed(4) + ')'}), 0.0);
+          vec3 iceLit = iceAlb * (uSkyCol * 1.15 + uSunCol * sunK * 1.55) + refl * (.09 - .075 * snow);
           vec3 col = mix(open, iceLit, ice);
           if (rd<32. && rt>0. && rt<3.5) {
             float crest=rd-(1.8+rt*5.1)+(g-.5)*1.45;
             float froth=(1.-smoothstep(.32,1.5,abs(crest)))*(.42+g);
-            froth+=.74*(1.-smoothstep(-3.,.0,crest))*smoothstep(.32,.74,vn(wp*2.+rt));
+            froth+=.74*(1.-smoothstep(-3.,.0,crest))*smoothstep(.32,.74,riverNoise(wp*2.+rt).x);
             col=mix(col,vec3(.93,.95,.98),clamp(froth*(1.-smoothstep(.0,3.5,rt)),0.,1.));
           }
           col = applyAtmos(col, vView, fogColor);
@@ -128,9 +139,17 @@ export class Water {
     this.texMat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
     this.texMat.multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     const r = this.renderer;
-    const prevRT = r.getRenderTarget(), prevShadow = r.shadowMap.autoUpdate;
-    this.mesh.visible = false; r.shadowMap.autoUpdate = false;
-    r.setRenderTarget(this.rt); r.clear(); r.render(scene, cam);
-    r.setRenderTarget(prevRT); r.shadowMap.autoUpdate = prevShadow; this.mesh.visible = true;
+    // WebGPU updates each light independently. Reuse the main camera's shadow map.
+    const shadows = gpu ? scene.children.find(o => o.isDirectionalLight && o.castShadow)?.shadow : r.shadowMap;
+    const prevRT = r.getRenderTarget(), prevShadow = shadows?.autoUpdate;
+    this.mesh.visible = false;
+    if (shadows) shadows.autoUpdate = false;
+    try {
+      r.setRenderTarget(this.rt); r.clear(); r.render(scene, cam);
+    } finally {
+      r.setRenderTarget(prevRT);
+      if (shadows) shadows.autoUpdate = prevShadow;
+      this.mesh.visible = true;
+    }
   }
 }

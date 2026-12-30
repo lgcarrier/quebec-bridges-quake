@@ -1,6 +1,9 @@
 // Québec French first, English toggle.
 export const STR = {
   fr: {
+    withIntro: 'Avec l’intro', k_radio: 'Radio', radioVolume: 'Volume de la radio', radioSubs: 'Sous-titres de la radio',
+    renderer: 'Moteur graphique', rendererActive: name => name + ' actif', gpuFallback: 'WebGPU indisponible · WebGL 2 actif',
+    gpuLost: 'Le moteur graphique s’est arrêté.', restartGL: 'Relancer en WebGL 2',
     kicker: 'Lévis → Québec', title: 'Les Ponts', play: 'Jouer', loading: 'Chargement des ponts…', ready: 'Prêt.',
     lead: 'Rejoins la rive nord avant que le pont s’effondre.',
     pl: 'Pont Pierre-Laporte', qb: 'Pont de Québec', route: 'Choisis ton pont',
@@ -8,7 +11,7 @@ export const STR = {
     k_drive: 'Conduire', k_hand: 'Frein à main', k_cam: 'Caméra', k_retry: 'Recommencer', k_mute: 'Son',
     k_train: 'Vue du train', k_back: 'Regarder en arrière', k_other: 'Voir l’autre pont', k_hold: 'Maintenir', k_esc: 'Échap',
     k_hide: 'Masquer l’interface', k_space: 'Espace', k_help: 'Menu', help: 'Commandes',
-    cameraHint: 'Change de caméra pour voir le train.',
+    cameraHint: 'Touche la radio pour changer de poste ou la caméra pour voir le train.',
     pause: 'Pause', resume: 'Reprendre', choose: 'Changer de pont', about: 'À propos',
     indicators: 'Indicateurs du tablier', explain: 'Affiche les voies endommagées et leur distance.',
     disc: 'Le séisme et les dommages sont fictifs. Ne tente rien de tout ça sur la route.',
@@ -33,6 +36,9 @@ export const STR = {
     skipTouch: 'Touche Ⓟ pour passer l’intro', skip: 'Espace pour passer l’intro',
   },
   en: {
+    withIntro: 'Play intro', k_radio: 'Radio', radioVolume: 'Radio volume', radioSubs: 'Radio captions',
+    renderer: 'Renderer', rendererActive: name => name + ' active', gpuFallback: 'WebGPU unavailable · WebGL 2 active',
+    gpuLost: 'The renderer stopped responding.', restartGL: 'Restart with WebGL 2',
     kicker: 'Lévis → Québec City', title: 'The Bridges', play: 'Play', loading: 'Loading bridges…', ready: 'Ready.',
     lead: 'Reach the north shore before the bridge collapses.',
     pl: 'Pierre-Laporte Bridge', qb: 'Québec Bridge', route: 'Choose your bridge',
@@ -40,7 +46,7 @@ export const STR = {
     k_drive: 'Drive', k_hand: 'Handbrake', k_cam: 'Camera', k_retry: 'Restart', k_mute: 'Sound',
     k_train: 'Train view', k_back: 'Look back', k_other: 'View other bridge', k_hold: 'Hold', k_esc: 'Esc',
     k_hide: 'Hide interface', k_space: 'Space', k_help: 'Menu', help: 'Controls',
-    cameraHint: 'Switch cameras to see the train.',
+    cameraHint: 'Tap the radio to change stations or the camera to see the train.',
     pause: 'Paused', resume: 'Resume', choose: 'Change bridge', about: 'About',
     indicators: 'Bridge deck indicators', explain: 'Show damaged lanes and distance to the break.',
     disc: 'The earthquake and damage are fictional. Don’t try any of this on a real road.',

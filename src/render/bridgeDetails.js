@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { patchDeckMaterial } from './deckShader.js';
 import { deckBaseY, PL } from '../sim/constants.js';
+import { rampMouths } from './approaches.js';
 
 export function towerRibs(parts,top) {
   for (const sign of [-1,1]){
@@ -51,6 +52,7 @@ export function bridgeDetails(group,hs,cableY) {
     const edge=side*13.208;
     for(let s=-824; s<845; s+=8) {
       const y=deckBaseY(s);
+      if (rampMouths(false,side).some(([lo,hi])=>s>lo && s<hi)) continue;
       part(dark,edge,y+.46,s,.036,.79,.042);
       part(dark,edge,y+.185,s+.34,.049,.091,.46);
       if(s%16) continue;

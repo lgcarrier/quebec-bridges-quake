@@ -3,8 +3,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bridgeDetails, towerRibs } from './bridgeDetails.js';
+import { rampMouths } from './approaches.js';
 import { PL, deckBaseY } from '../sim/constants.js';
-import { patchDeckMaterial, deckDepthMaterial, deckUniforms, DECK_GLSL } from './deckShader.js';
+import { patchDeckMaterial, deckDepthMaterial, deckUniforms } from './deckShader.js';
+import { gpu } from './backend.js';
 
 export const COLS_E = [0, 2.25, 4.5, 6.1, 7.9, 8.35, 10.5, 12.6, 14.6];
 export const COLS = [...COLS_E.slice(1).map((v) => -v).reverse(), ...COLS_E];
@@ -35,15 +37,51 @@ function member(inst, i, a, b, w, h, up = new THREE.Vector3(0, 1, 0)) {
   inst.setMatrixAt(i, m);
 }
 
+// Both trusses are made of scaled unit boxes. Project each face in bridge
+// metres before the quake so the coating moves with the steel as it falls.
+export function girderPaint(tex, color) {
+  return new THREE.MeshStandardMaterial({
+    color, metalness: .14, roughness: .81, roughnessMap: tex.rusty_painted_metal_rough,
+    // Suppress the corrugation across the source sheet on mostly flat paint.
+    normalMap: tex.rusty_painted_metal_nor, normalScale: new THREE.Vector2(.063, .31),
+  });
+}
+export function girderShader(sh) {
+  sh.vertexShader = 'varying float vMemberZ;\n' + sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+    vMemberZ = position.z;
+    vec3 pSteel = (instanceMatrix * vec4(position, 1.0)).xyz;
+    vec3 nSteel = abs(normalize(mat3(instanceMatrix) * normal));
+    vec2 sheet = nSteel.x > .6 ? pSteel.zy : nSteel.y > .6 ? pSteel.xz : pSteel.xy;
+    vNormalMapUv = vRoughnessMapUv = sheet * vec2(.23, .28) + fract(vec2(.618034, .414214) * float(gl_InstanceID));`);
+  sh.fragmentShader = 'varying float vMemberZ;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    // Rust runoff and trapped dirt are strongest at the splice plates.
+    float splice = smoothstep(.41, .5, abs(vMemberZ));
+    float oxide = smoothstep(.84, .96, texelRoughness.g) * (.42 + .58 * splice);
+    diffuseColor.rgb *= mix(vec3(1.), vec3(.88, .54, .36), oxide) * (1. - .21 * splice);`);
+}
+
+// Preserve horizontal formwork or stone courses at a common scale. Curved
+// walls keep the cylinder's continuous wrap around the outside.
+export function masonryUV(g, tile, perimeter = 0) {
+  const { position: p, normal: n, uv } = g.attributes;
+  for (let i = 0; i < p.count; i++) {
+    if (Math.abs(n.getY(i)) > .9) uv.setXY(i, p.getX(i)/tile, p.getZ(i)/tile);
+    else {
+      const x = perimeter ? uv.getX(i)*perimeter : Math.abs(n.getX(i)) > .7 ? p.getZ(i) : p.getX(i);
+      uv.setXY(i, x/tile, p.getY(i)/tile);
+    }
+  }
+  return g;
+}
+
 export function buildPL(tex, opts = {}) {
   const group = new THREE.Group(); group.name = 'PL';
-  const cream = new THREE.Color(0.74, 0.71, 0.63);
-  const dU = (m, o) => { patchDeckMaterial(m, o); return m; };
+  const dU = patchDeckMaterial;
   buildRoad(group,tex,opts);
   // ---------- stiffening truss + floor system ----------
   {
     const PAN = PL.hanger / 2; const s0 = -PL.anch, n = Math.round((2 * PL.anch) / PAN);
-    const tm = dU(new THREE.MeshStandardMaterial({ map: tex.metal_plate_diff, color: cream, roughness: 0.6, metalness: 0.25, normalMap: tex.metal_plate_nor, normalScale: new THREE.Vector2(0.4, 0.4) }), {floor:true});
+    const tm = dU(girderPaint(tex, 0x484945), {floor:true}, girderShader);
     const inst = new THREE.InstancedMesh(box(1, 1, 1), tm, n * 14 + 20);
     let i = 0; const D = 7.3;
     const P = (t, s, dy) => new THREE.Vector3(t, deckBaseY(s) - 0.55 - dy, -s);
@@ -63,23 +101,30 @@ export function buildPL(tex, opts = {}) {
       member(inst, i++, P(-14.2, sa, D), P(0, sa, 0.4), 0.25, 0.25);                        // cross-frame diagonals
       member(inst, i++, P(14.2, sa, D), P(0, sa, 0.4), 0.25, 0.25);
     }
+    if (gpu) {
+      const centers = new THREE.InstancedBufferAttribute(new Float32Array(i * 2), 2);
+      const matrices = inst.instanceMatrix.array;
+      for (let j = 0; j < i; j++) centers.setXY(j, matrices[j * 16 + 12], -matrices[j * 16 + 14]);
+      inst.geometry.setAttribute('aMember', centers);
+    }
     inst.count = i; inst.castShadow = true; inst.receiveShadow = true; inst.customDepthMaterial = deckDepthMaterial({floor:true}); inst.frustumCulled = false;
     group.add(inst);
   }
   // ---------- towers ----------
-  const towerMat = new THREE.MeshStandardMaterial({ normalMap: tex.rusty_painted_metal_nor, normalScale: new THREE.Vector2(0.16, 0.16), roughnessMap:tex.rusty_painted_metal_rough, color: 0x999387, roughness: 0.84, metalness: 0.32 });
-  towerMat.onBeforeCompile = (sh) => {
+  let towerMat = girderPaint(tex, 0x999994);
+  if (gpu) towerMat = gpu.towerMaterial(towerMat, deckUniforms);
+  else towerMat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, deckUniforms);
     sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       float band = abs(fract((vNormalMapUv.y*4.-10.)/5.75+.5)-.5);
       float splice = 1.0-smoothstep(.008,.026,band);
-      float weather = texture2D(roughnessMap, vNormalMapUv*vec2(2.7,.38)).r;
-      diffuseColor.rgb *= (.84 + .25*weather) * (1.0-.33*splice);
+      float runoff = smoothstep(.78, .91, texture2D(roughnessMap, vNormalMapUv*vec2(1.67,.47)).g);
+      diffuseColor.rgb *= mix(vec3(1.), vec3(.81,.72,.63), runoff) * (1.0-.33*splice);
     `);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uDTime, uQuake;')
       .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position); float hk = clamp(position.y / 127.0, 0.0, 1.0); transformed.z += uQuake * 1.1 * hk * hk * sin(1.31 * uDTime + position.z * 0.01); transformed.x += uQuake * 0.6 * hk * hk * sin(1.7 * uDTime + 0.7);');
   };
-  towerMat.customProgramCacheKey = () => 'tower';
+  if (!gpu) towerMat.customProgramCacheKey = () => 'tower';
   {
     const legShape = (w, d, notch) => {
       const sh = new THREE.Shape(); const a = w / 2, b = d / 2, n = notch;
@@ -106,6 +151,11 @@ export function buildPL(tex, opts = {}) {
       const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false, curveSegments: 24 });
       g.translate(0, 0, -thick / 2); return g;
     };
+    const caisson = masonryUV(new THREE.CylinderGeometry(1, 1, 7.5, 40).scale(21, 1, 6.5), 4, 92);
+    const concrete = new THREE.MeshStandardMaterial({
+      map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor,
+      roughnessMap: tex.concrete_wall_008_rough, color: 0x9a9da1, roughness: .96,
+    });
     for (const sgn of [-1, 1]) {
       const ts = sgn * PL.tower; const parts = [];
       for (const side of [-1, 1]) parts.push(legGeo(5.5, TOWER_TOP + 1.5, 4.4, 3.1, side * 17.6, side * 15.9));
@@ -122,8 +172,8 @@ export function buildPL(tex, opts = {}) {
       const mesh = new THREE.Mesh(g, towerMat); mesh.position.z = -ts; mesh.castShadow = true; mesh.receiveShadow = true;
       group.add(mesh);
       // pier caisson
-      const pier = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 7.5, 40), new THREE.MeshStandardMaterial({ map: tex.concrete_wall_008_diff, color: 0x9a978f, roughness: 0.9 }));
-      pier.scale.set(21, 1, 6.5); pier.position.set(0, 2.5, -ts); pier.receiveShadow = true; group.add(pier);
+      const pier = new THREE.Mesh(caisson, concrete);
+      pier.position.set(0, 2.5, -ts); pier.receiveShadow = true; group.add(pier);
     }
   }
   // ---------- main cables ----------
@@ -136,15 +186,19 @@ export function buildPL(tex, opts = {}) {
         if (a > PL.tower - 1) t = side * (CABLE_T + (15.6 - CABLE_T) * Math.max(0, 1 - (a - PL.tower) / 30));
         pts.push(new THREE.Vector3(t, cableY(s), -s));
       }
-      geos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 600, 0.36, 10, false));
+      const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+      const cable = new THREE.TubeGeometry(path, 600, .36, 10, false);
+      const uv = cable.attributes.uv, wraps = path.getLength() / (2 * Math.PI * .36);
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * wraps);
+      geos.push(cable);
     }
-    const cm = dU(new THREE.MeshStandardMaterial({ color: 0xa8aaa6, roughness: 0.35, metalness: 0.85 }), { scale: '0.8 * clamp(1.0 - (lp3.y - 50.0) / 90.0, 0.0, 1.0)' });
+    const cm = dU(girderPaint(tex, 0x939692), { cable: true, scale: '0.8 * clamp(1.0 - (lp3.y - 50.0) / 90.0, 0.0, 1.0)' });
     const mesh = new THREE.Mesh(mergeGeometries(geos), cm); mesh.castShadow = true; mesh.customDepthMaterial = deckDepthMaterial({ scale: '0.8' }); mesh.frustumCulled = false;
-    group.add(mesh);
+    mesh.receiveShadow = true; group.add(mesh);
   }
   // ---------- hangers ----------
   const hs = hangerS();
-  const hm = dU(new THREE.MeshStandardMaterial({ color: 0x9c9e9b, roughness: 0.4, metalness: 0.8 }), { scale: 'clamp(1.0 - (lp3.y - deckTopY) / 120.0, 0.6, 1.0)'.replace('deckTopY', '55.0') });
+  const hm = dU(new THREE.MeshStandardMaterial({ color: 0x90928f, roughness: .48, metalness: .52 }), { hanger: true, scale: 'clamp(1.0 - (lp3.y - 55.0) / 120.0, 0.6, 1.0)' });
   const hangers = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.079, 0.079, 1, 9), hm, hs.length * 4);
   const hangerIndex = [];
   {
@@ -161,15 +215,27 @@ export function buildPL(tex, opts = {}) {
   }
   // ---------- anchorages ----------
   {
-    const am = new THREE.MeshStandardMaterial({ map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor, color: 0xb5b0a6, roughness: 0.9 });
+    const anchor = masonryUV(box(9, 16, 22), 4);
+    const am = new THREE.MeshStandardMaterial({
+      map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor,
+      roughnessMap: tex.concrete_wall_008_rough, color: 0xb5b8bc, roughness: .98,
+    });
     for (const sgn of [-1, 1]) for (const side of [-1, 1]) {
       const s = sgn * (PL.anch + 6); const y = deckBaseY(s);
-      const b = new THREE.Mesh(box(9, 16, 22), am); b.position.set(side * 18.5, y - 6, -s); b.castShadow = true; b.receiveShadow = true; group.add(b);
+      const b = new THREE.Mesh(anchor, am); b.position.set(side * 18.5, y - 6, -s); b.castShadow = true; b.receiveShadow = true; group.add(b);
     }
   }
   // ---------- lamp posts ----------
   const lamps = [];
-  for (let k = 0; ; k++) { const s = LAMP_S0 + k * LAMP_STEP; if (s > PL.anch + 300) break; for (const side of [-1, 1]) lamps.push({ s, side, id: k * 2 + (side > 0 ? 1 : 0) }); }
+  for (let k = 0; ; k++) {
+    const s = LAMP_S0 + k * LAMP_STEP;
+    if (s > PL.anch + 300) break;
+    for (const side of [-1, 1]) {
+      const cut = rampMouths(false,side).find(([lo,hi])=>s>lo && s<hi);
+      const station = !cut ? s : s-cut[0] < cut[1]-s ? cut[0]-2 : cut[1]+2;
+      lamps.push({ s: station, side, id: k * 2 + (side > 0 ? 1 : 0) });
+    }
+  }
   {
     const pole = new THREE.CylinderGeometry(0.11, 0.16, 10.6, 8); pole.translate(0, 5.3, 0);
     const arm = new THREE.CylinderGeometry(0.07, 0.07, 2.2, 6); arm.rotateZ(Math.PI / 2); arm.translate(-1.05, 10.45, 0);
@@ -234,6 +300,7 @@ export function buildRoad(group,tex,opts,qb=false) {
     const m = new THREE.MeshStandardMaterial({ map: tex.asphalt_02_diff, normalMap: tex.asphalt_02_nor, roughnessMap: tex.asphalt_02_rough, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.8, 0.8) });
     const roadExtra = (sh) => {
       sh.uniforms.uCamL = opts.camLocal; sh.uniforms.uLampFail = opts.lampFail;
+      sh.uniforms.uRoadSnow = { value:tex.snow_02_diff };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vDeck; varying vec3 vLoc; varying float vTop;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vDeck = vec2(dS, dT); vLoc = transformed; vTop = normal.y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
@@ -243,50 +310,66 @@ export function buildRoad(group,tex,opts,qb=false) {
         float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
         float band(float x, float a, float b, float aa) { return smoothstep(a - aa, a + aa, x) * (1.0 - smoothstep(b - aa, b + aa, x)); }
-        float gWet; vec3 gMark; float gMarkK;
+        uniform sampler2D uRoadSnow;
         `)
         .replace('#include <map_fragment>', /* glsl */ `
         vec2 metres = vDeck.yx;
         vec2 duv = (metres + .16*vec2(sin(metres.y*.61)+.65*sin(metres.x*1.4),sin(metres.x*.51))) * 0.26;
-        vec3 asph = texture2D(map, duv).rgb;
-        float grit = texture2D(roughnessMap, duv.yx * 1.45).g;
+        vec3 asph = mix(texture2D(map, duv).rgb, texture2D(map, duv.yx*.41+.32).rgb, .24);
+        // Reuse the aggregate sample for road wear and roughness. The snow
+        // plate follows the plow direction, independently of the asphalt UVs.
+        float roadRough = texture2D(roughnessMap, duv).g;
+        float grit = clamp(.5 + (roadRough-.77)*3., 0., 1.);
+        vec3 snow = texture2D(uRoadSnow, metres*vec2(.32,.14)).rgb;
         float at = abs(vDeck.y); float s = vDeck.x;
         float aa = fwidth(at) * 0.7 + 0.004;
         float patches = vn(metres * vec2(.65,.18));
-        float lane = mod(at - 0.9 + .08*sin(s*.21)+.1*patches, 3.65);
+        // Filter fine spray as it approaches a pixel. Bend the longer salt
+        // streaks with the patches so they don't form parallel stripes.
+        vec2 footprint = fwidth(metres) * vec2(18.,1.35);
+        float spray = mix(vn(metres * vec2(18.,1.35)), .5, smoothstep(.45,1.4,max(footprint.x,footprint.y)));
+        float brine = .38 * vn(metres*vec2(4.4,.56) + patches) + .26 * spray + .36 * patches;
+        float lane = mod(at - .9 + .08*sin(s*.21)+.16*(patches-.5), 3.65);
         float path = abs(abs(lane - 1.825) - .86);
-        float track = 1. - smoothstep(.08, .57, path + grit*.11 - patches*.18);
-        float brine = vn(metres*vec2(6.,.29))*.45 + patches*.4 + grit*.15;
-        float salt = pow(brine, 2.) * (1. - track*.83);
-        float boundary = min(13.2-at, at-.49) + .33*patches + .13*grit;
-        float slush = (1.-smoothstep(.38,1.44,boundary)) * (.14+.86*brine);
-        float bank = 1.-smoothstep(.29,.61,boundary);
-        vec3 col = mix(asph,texture2D(map,duv.yx*.41+.32).rgb,.24) * (.51-.14*track) * vec3(.93,.94,1.);
-        col *= .82+.23*patches;
-        col += vec3(.105,.103,.092)*salt;
-        col = mix(col, vec3(.36,.33,.3)*(.35+grit), slush);
-        col = mix(col, vec3(.66,.7,.74), bank*.9);
-        col *= .58+.42*smoothstep(.0,1.32,boundary);
+        float track = 1. - smoothstep(.07, .46, path + .32*(brine-.5) + .12*(grit-.5));
+        float salt = brine*brine * (1. - track*.94) * (.25 + .8*grit) * smoothstep(.16,.62,patches);
+        float curb = min(13.2-at, at-.6);
+        float fringe = curb + .38*(patches-.5) + .26*(spray-.5) + .2*(grit-.5);
+        float slush = (1.-smoothstep(.06,1.13,fringe)) * (.1 + 1.15*brine*brine);
+        float bank = 1.-smoothstep(.05,.33,fringe);
+        // Moist wheel tracks darken the stone and narrow the reflection.
+        float gWet = clamp(.33 + .36*track + .5*(.5-patches) + .16*(.5-spray)
+                         + .17*(.5-grit) - .5*slush - bank, 0., 1.);
+        vec3 col = asph * (.56-.25*gWet) * vec3(.95,.97,1.);
+        col += vec3(.102,.1,.095)*salt;
+        col = mix(col, snow*vec3(.71,.63,.55)*(.5+grit), min(slush,1.));
+        col = mix(col, snow*vec3(1.07,1.1,1.17)*(.65+.6*brine), bank);
+        col *= .48+.52*smoothstep(.0,.55,curb);
         // markings: yellow left edge, white dashes, white right edge
-        float wear = (.5 + .5 * vn(vec2(s * 0.6, at * 9.0))) * smoothstep(.1,.63,grit + patches*.24);
+        float wear = (.52 + .38*spray) * smoothstep(.04,.54,grit + .14*patches);
+        float spacing = ${qb ? '9.' : '12.'};
+        float dashDist = abs(mod(s + 998.5 + spacing*.5, spacing) - spacing*.5);
+        float dashAA = .5*fwidth(s) + .005;
+        float stripe = mix(1.-smoothstep(1.5-dashAA,1.5+dashAA,dashDist),
+                           3./spacing,smoothstep(1.5,spacing*.5,dashAA));
         float yel = band(at, 0.86, 1.0, aa);
-        float dash = (band(at, 4.47, 4.62, aa) + band(at, 8.12, 8.27, aa)) * step(mod(s + 1000.0, 12.0), 3.0);
+        float dash = (band(at, 4.47, 4.62, aa) + band(at, 8.12, 8.27, aa)) * stripe;
         float edge = band(at, 11.86, 12.01, aa);
         ${qb ? `
         // The double yellow identifies the opposing stream, even with
         // assistance switched off. White dashes mark the passing lane.
         edge+=yel;
         yel=band(at,4.37,4.50,aa)+band(at,4.62,4.75,aa);
-        dash=band(at,8.12,8.27,aa)*step(mod(s+1000.,9.),3.);
+        dash=band(at,8.12,8.27,aa)*stripe;
         ` : ''}
-        gMarkK = (yel + dash + edge) * wear;
+        float gMarkK = (yel + dash + edge) * wear;
         vec3 mark = yel > 0.0 ? vec3(0.78, 0.6, 0.12) : vec3(0.8, 0.8, 0.78);
         col = mix(col, mark, clamp(gMarkK, 0.0, 1.0) * (1.0 - clamp(slush, 0.0, 1.0) * 0.6));
         // expansion joints
         float j = 0.0; for (int k = 0; k < 4; k++) { float js = k == 0 ? ${PL.tower.toFixed(2)} : k == 1 ? -${PL.tower.toFixed(2)} : k == 2 ? ${PL.anch.toFixed(2)} : -${PL.anch.toFixed(2)}; j += band(s, js - 0.35, js + 0.35, 0.03); }
         float joint = min(abs(abs(s)-333.75),abs(abs(s)-520.25));
         float finger = .03 + .065 * smoothstep(.41,.55,fract(at*10.));
-        vec3 steel = mix(vec3(.035),vec3(.16,.15,.14),smoothstep(finger, finger+.009,joint))*(.42+grit);
+        vec3 steel = mix(vec3(.035),vec3(.16,.15,.14),smoothstep(finger, finger+.009,joint))*(.42+roadRough);
         steel *= .13+.87*smoothstep(.008,.022,abs(joint-.295));
         col = mix(col, steel, j);
         // Exposed aggregate and tar scars along crumbling slab edges.
@@ -305,27 +388,26 @@ export function buildRoad(group,tex,opts,qb=false) {
           col += vec3(.07,.06,.05)*(1.-smoothstep(.13,.19,edgeCrack))*smoothstep(.08,.14,edgeCrack);
         }
         float fracture = split - .22*vn(metres*8.5) - .46*vn(metres*2.3);
-        col = mix(.12*vec3(.85,.76,.63)*(.3+grit),col,smoothstep(.0,.17,fracture));
+        col = mix(.12*vec3(.85,.76,.63)*(.3+roadRough),col,smoothstep(.0,.17,fracture));
         col *= .21+.79*smoothstep(.02,.18,abs(fracture));
-        float tornEdge = (1.-smoothstep(.08,.42,abs(fracture))) * (.35 + .65*grit);
+        float tornEdge = (1.-smoothstep(.08,.42,abs(fracture))) * (.35 + .65*roadRough);
         col *= mix(.16+.84*smoothstep(.01,.29,split),.72, vGapK);
-        vec3 aggregate = vec3(.21,.175,.13) * (.21 + .9*grit + .45*vn(metres*24.));
+        vec3 aggregate = vec3(.21,.175,.13) * (.21 + .9*roadRough + .45*vn(metres*24.));
         col = mix(col,aggregate,tornEdge*.76);
         if (vGapK > .0 && abs(vNormal.y) < .91) col = mix(col,aggregate,.53*vGapK);
 
-        gWet = clamp(track * 0.34 + 0.41 + .64*(patches-.5) + .45*(grit-.5) - bank, 0.0, 1.0);
         if(vTop<.5) {
-          col = vec3(.16,.144,.125)*(.36+grit+patches*.21);
+          col = vec3(.061,.055,.047)*(.36+roadRough+patches*.21);
           gWet = .01;
         }
         diffuseColor.rgb = col;
         `)
         .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        float roughnessFactor = mix(0.86, 0.27, gWet) * (0.85 + 0.3 * texture2D(roughnessMap, duv).g);
+        float roughnessFactor = mix(.84, .31, gWet) * (.61 + .5*roadRough);
         roughnessFactor = mix(roughnessFactor, 0.37, j);
         `)
         .replace('#include <normal_fragment_maps>', /* glsl */ `
-        { vec3 mapN = texture2D(normalMap, duv).xyz * 2.0 - 1.0; mapN.xy *= normalScale * (1.0 - gWet * 0.6);
+        { vec3 mapN = texture2D(normalMap, duv).xyz * 2.0 - 1.0; mapN.xy *= normalScale * (1.0 - gWet * 0.46);
           normal = normalize(tbn * mapN); }
         `)
         .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
@@ -350,62 +432,101 @@ export function buildRoad(group,tex,opts,qb=false) {
             reflectedLight.directSpecular += Lc * cone * nl * D * F * 0.25 * (0.4 + gWet);
           }
         }`);
+      if (qb) {
+        // The overhead lattice obscures part of the sky, including in
+        // reflections. Fade that shelter at the portals, in deck metres.
+        sh.fragmentShader = sh.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
+          float skyView = mix(.76, 1., smoothstep(395., 427., abs(s)));
+          reflectedLight.indirectDiffuse *= skyView;
+          reflectedLight.indirectSpecular *= skyView;`);
+      }
     };
     roadExtra.key = 'road';
-    patchDeckMaterial(m, { panel: true, qb }, roadExtra);
-    const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.castShadow = true;
+    const road = patchDeckMaterial(m, { panel: true, qb, road: { ...opts, snow:tex.snow_02_diff, lampStart: LAMP_S0, lampStep: LAMP_STEP } }, roadExtra);
+    const mesh = new THREE.Mesh(g, road); mesh.receiveShadow = true; mesh.castShadow = true;
     mesh.customDepthMaterial = deckDepthMaterial({ panel: true, qb });
     mesh.frustumCulled = false;
     group.add(mesh);
   }
   // ---------- barriers (median Jersey + outer parapet), following the deck ----------
   {
+    const open = (side,s) => rampMouths(qb,side).some(([lo,hi])=>s>lo && s<hi);
     const geos = [];
     const SEG = 8;
     const jersey = [[-0.6, 0], [-0.42, 0.08], [-0.28, 0.33], [-0.12, 0.81], [0.12, 0.81], [0.28, 0.33], [0.42, 0.08], [0.6, 0]];
-    const parapet = [[-0.3, 0], [-0.3, 0.86], [0.18, 0.86], [0.18, 0]];
+    const parapet = [[-.3, 0], [-.3, .22], [-.3, .82], [-.26, .86], [.14, .86], [.18, .82], [.18, 0]];
     const sweep = (prof, t0, mirror) => {
-      const P = [], idx = []; let rows = 0;
+      // Separate the faces to keep the crown and the chamfers crisp. Unwrap
+      // across the profile so the concrete follows the grade of the roadway.
+      const strip = [];
+      let arc = 0;
+      for (let i = 1; i < prof.length; i++) {
+        const [x, y] = prof[i-1], [x1, y1] = prof[i];
+        strip.push([x, y, arc]);
+        arc += Math.hypot(x1-x, y1-y);
+        strip.push([x1, y1, arc]);
+      }
+      const P = [], UV = [], color = [], idx = []; let rows = 0;
       for (let s = S_MIN; s <= S_MAX; s += SEG) {
         const y = height(s);
-        for (const [px, py] of prof) P.push(t0 + (mirror ? -px : px), y + py, -s);
+        const pour = 1 + .065*Math.sin(s*.27 + t0) + .045*Math.sin(s*.073);
+        for (const [px, py, v] of strip) {
+          P.push(t0 + (mirror ? -px : px), y + py, -s);
+          UV.push(s*.32, .24 + v*.32);
+          // Damp wheel spray at the foot, salt drying on the upper lip.
+          const shade = pour * (.33 + .64*THREE.MathUtils.smoothstep(py, 0, .36)
+            + .18*THREE.MathUtils.smoothstep(py, .77, .86));
+          color.push(shade, shade, shade);
+        }
         rows++;
       }
-      const n = prof.length;
-      for (let r = 0; r < rows - 1; r++) for (let i = 0; i < n - 1; i++) {
-        const a = r * n + i, b = a + 1, c = a + n, d = c + 1;
-        if (mirror) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+      const n = strip.length;
+      for (let r = 0; r < rows - 1; r++) {
+        if (Math.abs(t0)>1 && open(Math.sign(t0),S_MIN+(r+.5)*SEG)) continue;
+        for (let i = 0; i < n; i += 2) {
+          const a = r * n + i, b = a + 1, c = a + n, d = c + 1;
+          if (mirror) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+        }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(idx);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
       g.computeVertexNormals(); return g;
     };
     if (qb) geos.push(sweep(parapet,.3,true),sweep(parapet,13.5,false));
     else geos.push(sweep(jersey, 0, false), sweep(parapet, 13.5, false), sweep(parapet, -13.5, true));
     const g = mergeGeometries(geos);
-    // world-ish UVs for concrete
-    const pos = g.attributes.position; const uv = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) { uv[i * 2] = -pos.getZ(i) * 0.25; uv[i * 2 + 1] = pos.getY(i) * 0.5 + pos.getX(i) * 0.25; }
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const m = dU(new THREE.MeshStandardMaterial({ map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor, color: 0xb8b4ac, roughness: 0.85 }), {});
+    const m = dU(new THREE.MeshStandardMaterial({
+      map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor,
+      color: 0xb0bac6, vertexColors: true, roughness: .92, roughnessMap: tex.concrete_wall_008_rough,
+    }));
     const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.castShadow = true; mesh.customDepthMaterial = deckDepthMaterial({qb}); mesh.frustumCulled = false;
     group.add(mesh);
     // steel rail on top of the parapets
-    const railM = dU(new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 }), {});
+    const railM = dU(new THREE.MeshStandardMaterial({ color: 0x93999d, roughness: .47, metalness: .74 }));
     const nPost = Math.ceil((S_MAX - S_MIN) / 2.5);
     const posts = new THREE.InstancedMesh(box(1, 1, 1), railM, nPost * 2 + 4 * 2);
     let i = 0;
     for (let s = S_MIN; s < S_MAX; s += 2.5) for (const side of [-1, 1]) {
+      if (open(side,s)) continue;
       const y = height(s); const m4 = new THREE.Matrix4().compose(new THREE.Vector3((qb && side<0 ? .33 : side*13.45), y + 1.15, -s), new THREE.Quaternion(), new THREE.Vector3(0.08, 0.6, 0.08)); posts.setMatrixAt(i++, m4);
     }
     const v = (t, y, s) => new THREE.Vector3(t, y, -s);
-    posts.count = i;
+    posts.count = i; posts.receiveShadow = true;
     posts.castShadow = true; posts.customDepthMaterial = deckDepthMaterial({qb}); posts.frustumCulled = false;
     group.add(posts);
     const rails = [];
     for (const side of [-1, 1]) for (const yo of [1.42, 1.08]) {
-      const pts = []; for (let s = S_MIN; s <= S_MAX; s += 10) pts.push(v((qb && side<0 ? .33 : side*13.45), height(s) + yo, s));
-      rails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 220, 0.06, 5, false));
+      const point = s => v(qb && side<0 ? .33 : side*13.45, height(s) + yo, s);
+      let start = S_MIN;
+      for (const [end,next] of [...rampMouths(qb,side),[S_MAX,S_MAX]]) {
+        const pts = [];
+        for (let s = start; s < end; s += 10) pts.push(point(s));
+        pts.push(point(end));
+        rails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.ceil((end-start)/8), 0.06, 5, false));
+        start = next;
+      }
     }
-    const rm = new THREE.Mesh(mergeGeometries(rails), railM); rm.customDepthMaterial = deckDepthMaterial({qb}); rm.frustumCulled = false; group.add(rm);
+    const rm = new THREE.Mesh(mergeGeometries(rails), railM); rm.receiveShadow = true; rm.customDepthMaterial = deckDepthMaterial({qb}); rm.frustumCulled = false; group.add(rm);
   }
 }

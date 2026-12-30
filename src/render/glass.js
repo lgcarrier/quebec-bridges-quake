@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { PANE, fragmentRandom } from '../sim/shards.js';
 
 const RES = 768, TAU = Math.PI * 2;
@@ -95,7 +96,7 @@ function makeDecal() {
   const c = document.createElement('canvas'); c.width = c.height = RES;
   const map = new THREE.CanvasTexture(c);
   map.anisotropy = 4;
-  const material = new THREE.ShaderMaterial({
+  const material = gpu ? gpu.impactMaterial(map) : new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
     uniforms: {
       atlas: { value: map }, age: { value: 0 },
@@ -147,14 +148,17 @@ export class Windshield {
     this.pool = [];
     cockpit.add(this.root);
   }
+  decal(index) {
+    if (!this.pool[index]) {
+      const d = this.pool[index] = makeDecal();
+      this.root.add(d.mesh);
+    }
+    return this.pool[index];
+  }
   update(S) {
     const count = S.glass?.length || 0;
     for (let i = 0; i < count; i++) {
-      let d = this.pool[i];
-      if (!d) {
-        d = this.pool[i] = makeDecal();
-        this.root.add(d.mesh);
-      }
+      const d = this.decal(i);
       const h = S.glass[i];
       d.mesh.visible = true;
       if (d.hit !== h) {

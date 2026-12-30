@@ -1,3 +1,4 @@
+import { rendererInfo } from './renderer-info.mjs';
 // Run after npm run build. Optional argv[2] is an alternate build directory.
 // Generate held key changes in Node and replay through Chrome's real handlers.
 // The game owns its 120 Hz clock, collisions and complete route. Only browser
@@ -63,8 +64,10 @@ try {
       for (const cb of pending) cb(time);
     };
   });
-  await page.goto(server.resolvedUrls.local[0] + '?q=1&fixed=1&camera=driver&bridge='+route);
+  await page.goto(server.resolvedUrls.local[0] + '?q=1&fixed=1&camera=driver&bridge='+route+'&renderer='+(process.env.RENDERER || 'auto'));
   await page.waitForFunction(() => window.GAME?.ready || window.GAME?.error, null, { polling: 100, timeout: 120000 });
+  report.renderer = await page.evaluate(rendererInfo);
+  console.log(report.renderer);
   const bundle = await page.evaluate(() => {
     if (GAME.error) throw Error(GAME.error);
     renderFrame(0); // establish a known timestamp while the title is showing
@@ -95,7 +98,7 @@ try {
       held = wanted;
     }
     // Yield to Chromium at least every 200 ms of game time. Every frame still
-    // goes through the application's normal update, input, WebGL and HUD path.
+    // goes through the application's normal update, input, rendering and HUD path.
     let until = step + frameTicks;
     while (until < endTick && !changes.has(until) && until % 24) until += frameTicks;
     const state = await page.evaluate(({ count, ms }) => {

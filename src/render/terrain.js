@@ -1,5 +1,6 @@
 // Terrain from baked elevation (AWS Terrain Tiles) + OSM land map, with snow/rock/forest/road shading.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { SUN_DIR } from './atmosphere.js';
 
 export async function inflate(url) {
@@ -93,6 +94,7 @@ function gridGeometry(hf, x0, y0, size, res, holeHalf, far) {
 }
 
 export function terrainMaterial(tex, landmap, sunVis, world, far) {
+  if (gpu) return gpu.landMaterial(tex, landmap, sunVis, world, far);
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
@@ -128,12 +130,19 @@ export function terrainMaterial(tex, landmap, sunVis, world, far) {
         float slope = 1.0 - n.y;
         vec2 wp = vWP.xz;
         float macro = fbm(wp * 0.004) * 0.6 + fbm(wp * 0.03) * 0.4;
-        vec3 snow = texture2D(tSnow, wp * 0.16).rgb * vec3(0.93, 0.96, 1.0);
-        snow = mix(snow, vec3(0.86, 0.9, 0.97), smoothstep(150.0, 900.0, dist));
-        snow *= 0.82 + 0.18 * macro;
+        // Blend differently oriented drifts to break the visible grid on
+        // the approach. The distant hills only need low-frequency coverage.
+        vec3 snow = vec3(.86,.9,.97);
+      #ifndef FAR
+        vec2 drift = wp * .103 + .36 * sin(wp.yx * .094);
+        vec3 powder = mix(texture2D(tSnow, drift).rgb, texture2D(tSnow, wp.yx * .157).rgb,
+                          smoothstep(.21,.76,macro));
+        snow = mix(powder * vec3(.93,.96,1.), snow, smoothstep(150.,900.,dist));
+      #endif
+        snow *= .73 + .34 * macro;
         vec3 col = snow;
         // untagged land: fields, hedges and woodlots
-        float wild = smoothstep(0.5, 0.75, fbm(wp * 0.0035 + 3.1)) * (1.0 - gLand.a);
+        float wild = smoothstep(0.5, 0.75, fbm(wp * 0.0035 + 3.1)) * (1.0 - gLand.g);
         float forest = max(gLand.b, wild * 0.85);
       #ifdef FAR
         forest = smoothstep(0.35, 0.6, fbm(wp * 0.0009)) * smoothstep(8.0, 60.0, vWP.y) + smoothstep(150.0, 400.0, vWP.y) * 0.9;
@@ -148,7 +157,7 @@ export function terrainMaterial(tex, landmap, sunVis, world, far) {
         float fK = forest * smoothstep(0.2, 0.6, forest + canopyN * 0.4 - 0.2);
         col = mix(col, canopy, clamp(fK, 0.0, 1.0) * mix(1.0, 0.75, smoothstep(600.0, 4000.0, dist)));
         // built-up: snowy yards, darker lots
-        col = mix(col, col * mix(0.65, 0.9, vn(wp * 0.2)), gLand.a * 0.5);
+        col = mix(col, col * mix(0.65, 0.9, vn(wp * 0.2)), gLand.g * 0.5);
         // cliffs and steep banks: rock, snow on ledges
         float rockK = smoothstep(0.38, 0.62, slope + (macro - 0.5) * 0.2);
         vec3 rock = triRock(vWP, n) * vec3(0.55, 0.52, 0.5);
@@ -158,18 +167,18 @@ export function terrainMaterial(tex, landmap, sunVis, world, far) {
         float road = smoothstep(0.25, 0.7, gLand.r);
         vec3 asph = texture2D(tAsph, wp * 0.2).rgb * vec3(0.38, 0.38, 0.4);
         asph = mix(asph, vec3(0.42, 0.42, 0.44), smoothstep(0.5, 0.9, vn(wp * 0.7)) * 0.35);
-        col = mix(col, asph, road * (1.0 - rockK));
+        col = mix(col, asph, road * (1.0 - rockK) * .8);
         // tidal flats and shore ice
         float shore = 1.0 - smoothstep(0.4, 3.5, vWP.y);
         col = mix(col, mix(vec3(0.62, 0.68, 0.76), vec3(0.4, 0.43, 0.48), vn(wp * 0.08)), shore * 0.8);
-        diffuseColor.rgb = col;
+        diffuseColor.rgb = col * (.75 + .25 * gSunVis);
         gRough = mix(mix(0.82, 0.9, rockK), 0.38, road);
         gRough = mix(gRough, 0.95, fK);
         // scattered yard and porch lights in built-up areas, faint at distance
         vec2 cellp = floor(wp / 14.0); float hl = h21(cellp);
         vec2 cc = (cellp + 0.5 + (vec2(h21(cellp + 3.1), h21(cellp + 7.7)) - 0.5) * 0.7) * 14.0;
-        float dot_ = smoothstep(1.6, 0.2, length(wp - cc));
-        gEmit = vec3(1.0, 0.62, 0.32) * dot_ * step(0.82, hl) * gLand.a * 3.0;
+        float dot_ = 1. - smoothstep(0.2, 1.6, length(wp - cc));
+        gEmit = vec3(1.0, 0.62, 0.32) * dot_ * step(0.82, hl) * gLand.g * 3.0;
       #ifdef FAR
         float town = smoothstep(0.62, 0.75, fbm(wp * 0.0012 + 11.0)) * (1.0 - smoothstep(40.0, 160.0, vWP.y));
         vec2 c2 = floor(wp / 40.0); float h2 = h21(c2);

@@ -12,8 +12,12 @@ import { roadWarning } from './sim/failure.js';
 import { cloneSim, createSim, stepSim, surfaceY, quakeIntensity } from './sim/sim.js';
 import { createBot, botInput } from './sim/bot.js';
 import { DT, T_QUAKE, T_HANDOFF, QB_ROAD, PL, roadDisp, jointStep } from './sim/constants.js';
-import { patchFog, makeSky, rotateEquirect, SUN_DIR, FOG } from './render/atmosphere.js';
+import { setupGPUFog, patchFog, makeSky, rotateEquirect, fitSunShadow, followSun, FOG } from './render/atmosphere.js';
 import { Heightfield, buildTerrain, inflate } from './render/terrain.js';
+import { cutChaudiere } from './render/chaudiere.js';
+import { buildShoreSigns } from './render/shoreSigns.js';
+import { buildPylons } from './render/pylons.js';
+import { buildApproaches } from './render/approaches.js';
 import { buildCity } from './render/city.js';
 import { buildPL, buildRoad, cableY } from './render/pl.js';
 import { buildQB, shakeUniforms } from './render/qb.js';
@@ -22,8 +26,13 @@ import { FX } from './render/fx.js';
 import { VehicleSet, vehicleMaterial, buildHero } from './render/vehicles.js';
 import { deckUniforms, qbUniforms, syncRoad } from './render/deckShader.js';
 import { bridgeFrame, setWorld } from './render/frame.js';
-import { createRenderer, Post } from './render/post.js';
+import { createWebGL, configureRenderer, Post } from './render/post.js';
+import { gpu, openRenderer } from './render/backend.js';
+import { graphics, graphicsFailure, showRenderer } from './graphics.js';
 import { Audio } from './audio.js';
+import { Radio, stations } from './radio.js';
+import { createRadioWheel } from './radioWheel.js';
+import { captions } from './radioCaptions.js';
 import { STR } from './i18n.js';
 
 const qs = new URLSearchParams(location.search);
@@ -32,26 +41,43 @@ let lang = (qs.get('lang') || localStorage.getItem('ponts.lang')) === 'en' ? 'en
 const T = () => STR[lang];
 function applyLang() {
   document.documentElement.lang = lang;
+  showRenderer(T());
   document.querySelectorAll('[data-i]').forEach((el) => { const v = T()[el.dataset.i]; if (typeof v === 'string') el.textContent = v; });
   $('b-lang').textContent = T().lang; $('b-lang2').textContent = lang === 'fr' ? 'EN' : 'FR';
   $('camname').textContent = T().cam[camMode];
+  wheel.update();
   document.title = lang === 'fr' ? 'Les Ponts — séisme fictif à Québec' : 'The Bridges — a fictional Québec earthquake';
 }
 function toggleLang() { lang = lang === 'fr' ? 'en' : 'fr'; localStorage.setItem('ponts.lang', lang); applyLang(); refreshMsg(); }
 
 // ---------------------------------------------------------------- renderer + scene
-patchFog();
-const canvas = $('c');
+function onRendererFailure(error) {
+  const inRun = graphics.ready && started;
+  graphicsFailure(error, inRun);
+  if (inRun) {
+    clearTimeout(finishTimer);
+    wheel.close();
+    syncPlayback();
+  }
+}
+const renderer = await openRenderer($('c'), graphics, createWebGL, onRendererFailure)
+  .catch(error => { graphicsFailure(error); throw error; });
+const canvas = renderer.domElement;
+configureRenderer(renderer);
 const tier = [1,2,3].includes(+qs.get('q')) ? +qs.get('q') : (matchMedia('(pointer: coarse)').matches ? 1 : 2);
-const renderer = createRenderer(canvas, tier);
 renderer.info.autoReset = false;
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(FOG.color, 1, 1e6);
+const approaches = new THREE.Group();
+if (gpu) setupGPUFog(scene);
+else {
+  patchFog();
+  scene.fog = new THREE.Fog(FOG.color, 1, 1e6);
+}
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.055, 90000);
 const post = new Post(renderer, scene, camera, tier);
-renderer.shadowMap.type = THREE.PCFShadowMap;
 if (qs.get('shadows') === 'off') renderer.shadowMap.enabled = false;
 const audio = new Audio();
+const radio = new Radio(audio);
 
 const CAMS = ['driver', 'hood', 'chase', 'drone', 'train'];
 let camMode = CAMS.includes(qs.get('camera')) ? qs.get('camera') : 'driver';
@@ -70,9 +96,53 @@ const menu=createMenu({ route, select(value) {
   changeIndicators(value){ if(S) S.indicators=value; }
 });
 
+const wheel = createRadioWheel({
+  stations, getState: () => radio.display(lang),
+  canOpen: () => started && !paused && !ended && !graphics.errors.length,
+  onSelect: id => radio.select(id),
+  onOpenChange(open) {
+    if (open) {
+      if (look.id !== null && canvas.hasPointerCapture(look.id)) canvas.releasePointerCapture(look.id);
+      centerView();
+    }
+    syncPlayback();
+  },
+});
+const level = $('radio-volume'), subs = $('radio-subs');
+level.value = Math.round(100 * radio.volume);
+$('radio-value').value = level.value + ' %';
+level.oninput = () => {
+  radio.setVolume(level.valueAsNumber / 100);
+  $('radio-value').value = level.value + ' %';
+  wheel.update();
+};
+subs.checked = localStorage.getItem('ponts.radioSubs') === 'on';
+subs.onchange = () => localStorage.setItem('ponts.radioSubs', subs.checked ? 'on' : 'off');
+
+// Suspending Web Audio alone would leave the media clock running.
+function syncPlayback() {
+  last = performance.now();
+  const active = started && !paused && !document.hidden && !wheel.open && !graphics.errors.length;
+  if (active) audio.ctx?.resume();
+  else audio.ctx?.suspend();
+  if (active && !ended && !frozen) radio.play(S.time);
+  else radio.pause();
+}
+
+function updateRadio() {
+  if (!ended && !frozen) radio.sync(S.time);
+  wheel.update();
+  const script = captions[radio.station.id];
+  const line = subs.checked && script && !ended && script.find(([start, end]) => start <= S.time && S.time < end);
+  const el = $('radio-subtitle');
+  const text = line ? line[lang === 'fr' ? 2 : 3] : '';
+  if (el.textContent !== text) el.textContent = text;
+}
+
 async function loadTex(name, srgb) {
   const t = await new THREE.TextureLoader().loadAsync('assets/' + name + '.jpg');
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = gpu ? renderer.getMaxAnisotropy() : renderer.capabilities.getMaxAnisotropy();
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -80,7 +150,7 @@ async function loadTex(name, srgb) {
 async function load() {
   world = await (await fetch('data/world.json')).json(); setWorld(world);
   const skyInfo = await (await fetch('assets/sky.json')).json();
-  const mats = ['asphalt_02', 'concrete_wall_008', 'metal_plate', 'rock_face', 'rustic_stone_wall', 'rusty_painted_metal', 'snow_02'];
+  const mats = ['asphalt_02', 'concrete_wall_008', 'rock_face', 'rustic_stone_wall', 'rusty_painted_metal', 'snow_02'];
   const tex = {};
   const jobs = [];
   for (const m of mats) for (const k of ['diff', 'nor', 'rough']) jobs.push(loadTex(m + '_' + k, k === 'diff').then((t) => { tex[m + '_' + k] = t; }));
@@ -97,23 +167,30 @@ async function load() {
   skyBg.colorSpace = THREE.NoColorSpace; skyBg.wrapS = THREE.RepeatWrapping; skyBg.minFilter = THREE.LinearFilter; skyBg.generateMipmaps = false;
   const sky = makeSky(skyBg, skyInfo); scene.add(sky);
   rotateEquirect(env, skyInfo.sunU); env.mapping = THREE.EquirectangularReflectionMapping;
-  const pm = new THREE.PMREMGenerator(renderer); const envRT = pm.fromEquirectangular(env); pm.dispose();
-  scene.environment = envRT.texture; scene.environmentIntensity = 0.42; env.dispose();
+  const Generator = gpu ? gpu.PMREMGenerator : THREE.PMREMGenerator;
+  const pm = new Generator(renderer);
+  const envRT = pm.fromEquirectangular(env);
+  pm.dispose();
+  scene.environment = envRT.texture; scene.environmentIntensity = 0.49; env.dispose();
 
   // low winter sun with a shadow box that follows the car
-  sun = new THREE.DirectionalLight(new THREE.Color(1.0, 0.565, 0.248), 7.15);
+  sun = new THREE.DirectionalLight(new THREE.Color(1.0, 0.57, 0.285), 7.45);
   sun.castShadow = true; const sz = post.T.shadow;
-  sun.shadow.mapSize.set(sz, sz); const sc = sun.shadow.camera; sc.left = -36; sc.right = 36; sc.top = 36; sc.bottom = -36; sc.near = 1; sc.far = 420;
-  sun.shadow.bias = -0.000025; sun.shadow.normalBias = 0.025; sun.shadow.radius = 1.65;
+  sun.shadow.mapSize.set(sz, sz);
   scene.add(sun, sun.target);
-  const hemi = new THREE.HemisphereLight(0xffe6df, 0xb29d9a, 0.38); scene.add(hemi);
+  const hemi = new THREE.HemisphereLight(0xe6eeff, 0xd8c8b9, 0.51); scene.add(hemi);
 
+  const inRiver = cutChaudiere(hf);
+  const onRoad = buildApproaches(approaches, hf, world, tex);
+  buildPylons(approaches, hf);
+  scene.add(approaches);
   const terr = buildTerrain(hf, tex, landmap, world); scene.add(terr.group);
   water = new Water(renderer, { scale: post.T.reflect }); scene.add(water.mesh);
 
   lampFail = { value: 0 }; camLocal = { value: new THREE.Vector3() };
   plG = bridgeFrame(world.pl.c, world.pl.u); plG.add(buildPL(tex, { lampFail, camLocal })); scene.add(plG);
   qbG = bridgeFrame(world.qb.c, world.qb.u); qbG.add(buildQB(tex)); scene.add(qbG);
+  buildShoreSigns(plG, qbG);
   roads.pl=plG;
   roads.qb=new THREE.Group();
   roads.qb.position.x=QB_ROAD.offset;
@@ -140,20 +217,57 @@ async function load() {
   fleet.traverse(o=>o.layers.enable(1));
 
   people = await buildPeople(plG, tier);
-  city = await buildCity(hf, world, tier); scene.add(city);
+  city = await buildCity(hf, world, tier, (x,y) => onRoad(x,y) || inRiver(x,y), terr.sunVis, landmap); scene.add(city);
   // Mirrors draw the sky, bridge structures, lights and road users, without the high-cost terrain.
   for (const obj of [sky, sun, hemi, plG, qbG]) obj.traverse(o => o.layers.enable(1));
   carNode.traverse(o => o.layers.disable(1));
   reset();
   onResize();
-  // pre-warm every program before play
-  renderer.compile(scene, camera);
+  // Warm the actual HDR render target and wait for submitted work before play.
+  if (gpu) {
+    draw(performance.now());
+    warmDriverView();
+    await renderer.backend.device.queue.onSubmittedWorkDone();
+  } else renderer.compile(scene, camera);
+}
+
+// Compile driver-only materials on the real HDR target, including the first
+// glass fracture. The title image stays on screen and neither simulation ticks.
+function warmDriverView() {
+  const target = renderer.getRenderTarget();
+  const eye = camera.clone();
+  carNode.localToWorld(eye.position.set(-.38,1.4,.15));
+  carNode.getWorldQuaternion(eye.quaternion);
+  const mark = glass.decal(0).mesh;
+  // Include the normally hidden water and train particles. The first
+  // splash otherwise creates new HDR and mirror pipelines mid-crossing.
+  const hidden = [];
+  scene.traverse(o => {
+    if (!o.userData.warmPlume) return;
+    for (const node of [o, o.parent]) {
+      if (!node.visible) { hidden.push(node); node.visible = true; }
+    }
+  });
+  cockpit.visible = true;
+  hero.visible = false;
+  try {
+    renderer.setRenderTarget(post.scenePass.renderTarget);
+    renderer.render(scene, eye);
+    cockpit.userData.reflect(renderer, scene, carNode, -2, sun.shadow);
+  } finally {
+    renderer.setRenderTarget(target);
+    for (const node of hidden) node.visible = false;
+    mark.visible = false;
+    cockpit.visible = false;
+    hero.visible = true;
+  }
 }
 
 // ---------------------------------------------------------------- game state
 let finishTimer;
 let msgKey = 'm_intro', subKey = 's_intro', msgUntil = 0, flash = 0, shakeKick = 0, lastAfter = 0;
 function reset(direct=false) {
+  fitSunShadow(sun.shadow, started);
   centerView(); clearInputs();
   $('hud').classList.remove('minimal'); clearTimeout(finishTimer);
   lastAfter=0; flash=shakeKick=acc=0; chase.init=false; ended=false;
@@ -178,10 +292,10 @@ function reset(direct=false) {
   otherTransform.copy(roads[route].matrixWorld).invert().multiply(roads[peer.route].matrixWorld);
   if(direct) setMsg('m_hand',route==='qb'?'s_hand_qb':'s_hand',2.25);
   else setMsg('m_intro',route==='qb'?'s_intro_qb':'s_intro',6);
-  last=performance.now();
+  syncPlayback();
 }
 function retry() {
-  resume();
+  if (paused) { paused = false; menu.setPaused(false); }
   if(camMode==='train') changeView(viewBeforeTrain);
   reset(true);
   audio.alert();
@@ -189,16 +303,15 @@ function retry() {
 function pause() {
   if (!started || paused || ended) return;
   paused=true; clearInputs(); menu.setPaused(true);
-  audio.ctx?.suspend();
+  syncPlayback();
 }
 function resume() {
   if(!paused) return;
   paused=false; clearInputs(); menu.setPaused(false);
-  last=performance.now();
-  if(started && !document.hidden) audio.ctx?.resume();
+  syncPlayback();
 }
 function home() {
-  started=false; resume(); audio.ctx?.suspend();
+  started=false; resume();
   changeView('driver'); reset();
   $('title').classList.remove('hidden'); $('hud').classList.add('hidden');
   titleT=0;
@@ -287,6 +400,7 @@ function handleEvents(live) {
 }
 function finish(win) {
   if (ended) return; ended = true;
+  radio.pause();
   finishTimer = setTimeout(() => {
     $('end-title').textContent = win ? T().win : T().lose;
     $('end-text').textContent = win ? T().win_t(S.stats) : T()['lose_' + S.reason];
@@ -298,12 +412,13 @@ function finish(win) {
 const keys = {};
 const touch = { left: false, right: false, gas: false, brake: false, hand: false };
 addEventListener('keydown', (e) => {
+  if (graphics.errors.length) return;
   if (e.code==='Escape' && started && !ended) {
     e.preventDefault(); if (!e.repeat) paused?resume():pause(); return;
   }
   if (paused) return;
   if (!started) {
-    if (e.code==='Enter' && !e.repeat && !(e.target instanceof HTMLButtonElement) && !$('b-play').disabled) {
+    if (e.code==='Enter' && !e.repeat && !e.target.matches?.('button, select, summary') && !$('b-play').disabled) {
       e.preventDefault(); startGame();
     }
     return;
@@ -331,11 +446,7 @@ function clearInputs() {
   document.querySelectorAll('#touch .on').forEach(b=>b.classList.remove('on'));
   centerView(); $('camname').textContent=T().cam[camMode];
 }
-document.addEventListener('visibilitychange', () => {
-  last = performance.now();
-  if (document.hidden) audio.ctx?.suspend();
-  else if (started && !paused) audio.ctx?.resume();
-});
+document.addEventListener('visibilitychange', syncPlayback);
 function readInput() {
   if (bot) return botInput(bot, S);
   const L = keys.ArrowLeft || keys.KeyA || touch.left, R = keys.ArrowRight || keys.KeyD || touch.right;
@@ -377,9 +488,10 @@ $('b-cam').onclick = cycleCam; $('b-mute').onclick = toggleMute; $('b-lang').onc
 $('b-retry').onclick = retry;
 $('b-replay').onclick = () => reset();
 $('b-play').onclick = () => startGame();
-function startGame() {
+$('b-intro').onclick = () => startGame(true);
+function startGame(intro = qs.has('intro')) {
   started=true; audio.start(); $('title').classList.add('hidden'); $('hud').classList.remove('hidden');
-  reset(!qs.has('intro'));
+  reset(!intro);
 }
 function skipIntro() { retry(); }
 
@@ -396,7 +508,7 @@ function placeCar() {
   hero.userData.uni.uState.value.set(camMode === 'hood' ? 0 : 1, c.brake > 0.1 ? 1 : 0, S.phase !== 'intro' && (S.time * 1.6) % 1 < 0.5 ? 1 : 0, c.damage / 100);
   hero.userData.update(c);
   glass.update(S);
-  if (started && camMode === 'driver') cockpit.userData.update(S, lang);
+  if (started && camMode === 'driver') cockpit.userData.update(S, lang, radio.display(lang));
 }
 function updateCamera(dt) {
   if (look.id===null) {
@@ -473,6 +585,7 @@ function syncWorld(dt) {
   syncRoad(S); syncRoad(peer);
   shakeUniforms.uDTime.value = time; shakeUniforms.uQuake.value = I;
   const clock = started ? time : titleT;
+  approaches.userData.update(clock);
   water.uniforms.uTime.value = clock; water.uniforms.uQuake.value = I;
   lampFail.value = Math.min(0.35, Math.max(0, (time - T_QUAKE) * 0.03));
   city.userData.glow.uFlick.value = Math.min(1, I); city.userData.glow.uTime.value = clock;
@@ -499,9 +612,7 @@ function syncWorld(dt) {
   people.update(runs.pl, dt);
   placeCar();
   qbG.children[0].userData.update(time,I);
-  // sun shadow box follows the car
-  carNode.getWorldPosition(_v);
-  sun.target.position.copy(_v); sun.position.copy(_v).addScaledVector(SUN_DIR, 200); sun.target.updateMatrixWorld();
+  followSun(sun, carNode, world[route].u);
   // post
   flash = Math.max(0, flash - dt * 1.5); shakeKick = Math.max(0, shakeKick - dt * 2.5);
   const G = post.grade.uniforms; G.uShake.value = I * 0.6 + shakeKick; G.uFlash.value = flash * 0.15; G.uTime.value = time; G.uRed.value = Math.min(1, S.car.damage / 100) * 0.6;
@@ -547,8 +658,13 @@ addEventListener('resize', () => { if (water) onResize(); });
 // ---------------------------------------------------------------- loop
 let last = performance.now(), acc = 0;
 function frame(now) {
+  if (graphics.errors.length) return;
+  try { draw(now); }
+  catch (error) { onRendererFailure(error); return; }
   requestAnimationFrame(frame);
-  if (!S || !city || document.hidden || paused) { last = now; return; }
+}
+function draw(now) {
+  if (!S || !city || (graphics.ready && document.hidden) || paused || wheel.open) { last = now; return; }
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now;
   if (started && !frozen) {
     acc += dt; let n = 0;
@@ -563,6 +679,7 @@ function frame(now) {
   roads.qb.worldToLocal(qbLocal.value.copy(camera.position));
   if (started) {
     updateHUD();
+    updateRadio();
     const c = S.car, I = quakeIntensity(S.time, S.limitAt);
     audio.update({ speed: c.vx, throttle: c.throttle ?? .3, rpm: c.rpm, inside: cockpit.visible,
       remote: !!keys.KeyV || camMode==='train' || !!c.fell, air: c.air,
@@ -573,16 +690,18 @@ function frame(now) {
   water.uniforms.uReflOn.value = aerial ? 1 : 0;
   if (aerial) water.render(scene, camera);
   post.composer.render();
-  if (cockpit.visible) cockpit.userData.reflect(renderer, scene, carNode, S.time);
+  if (cockpit.visible) cockpit.userData.reflect(renderer, scene, carNode, S.time, sun.shadow);
   if (!qs.has('fixed') && !frozen && post.adapt(dt, now / 1000)) onResize();
 }
 
 // debug / QA surface
 window.GAME = {
+  graphics,
   get started() { return started; },
+  get radio() { return { ...radio.display(lang), volume: radio.volume, position: radio.player.currentTime, open: wheel.open }; },
   get S() { return S; }, get peer(){return peer;}, get paused(){return paused;}, renderer, camera, scene,
-  stats: () => ({ tier, route, paused, indicators:S.indicators, glass:S.glass?.length||0, cam: camMode, phase: S.phase, time: +S.time.toFixed(2), s: +S.car.s.toFixed(1), kmh: Math.round(S.car.vx * 3.6), damage: S.car.damage, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, px: post.pixel, scale: post.scale, motor: audio.motor.error || audio.motor.voices.length, effects: Object.keys(audio.effects || {}).length }),
-  start: startGame, reset, setCam: changeView, freeze: (v = true) => { frozen = v; }, lang: (l) => { lang = l; applyLang(); },
+  stats: () => ({ backend:graphics.active, tier, route, paused, indicators:S.indicators, glass:S.glass?.length||0, cam: camMode, phase: S.phase, time: +S.time.toFixed(2), s: +S.car.s.toFixed(1), kmh: Math.round(S.car.vx * 3.6), damage: S.car.damage, calls: renderer.info.render.drawCalls ?? renderer.info.render.calls, tris: renderer.info.render.triangles, px: post.pixel, scale: post.scale, motor: audio.motor.error || audio.motor.voices.length, effects: Object.keys(audio.effects || {}).length }),
+  start: startGame, reset, setCam: changeView, freeze: (v = true) => { frozen = v; syncPlayback(); }, lang: (l) => { lang = l; applyLang(); },
   hideUI: (v = true) => { for (const id of ['hud', 'title', 'end']) $(id).style.visibility = v ? 'hidden' : ''; },
   skipTo: (t, mode = 'win') => {
     const b0 = bot; bot = createBot(mode);
@@ -599,7 +718,13 @@ window.GAME = {
 applyLang();
 $('b-play').disabled = true;
 load().then(() => {
+  if (graphics.errors.length) return;
+  graphics.ready = true;
+  requestAnimationFrame(frame);
   $('loading').dataset.i='ready'; $('loading').textContent = T().ready; $('b-play').disabled = false; window.GAME.ready = true;
+  $('b-intro').disabled = false;
   if (qs.get('autostart')) startGame();
-}).catch((e) => { console.error(e); $('loading').textContent = 'Erreur : ' + e.message; window.GAME.error = String(e); });
-requestAnimationFrame(frame);
+}).catch(e => {
+  if (gpu) return onRendererFailure(e);
+  console.error(e); $('loading').textContent = 'Erreur · ' + e.message; window.GAME.error = String(e);
+});

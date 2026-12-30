@@ -2,7 +2,9 @@
 // Bridge-local frame like pl.js (X = t, Y = up, Z = -s). Heights follow the published profile, stylised.
 import * as THREE from 'three';
 import { buildTrain } from './train.js';
+import { girderPaint, girderShader, masonryUV } from './pl.js';
 import { portal } from './qbSign.js';
+import { gpu } from './backend.js';
 
 export const QB = { susp: 97.5, cant: 274.5, anch: 426.9, deck: 48, half: 13.4 };
 export function chordY(s) {
@@ -23,6 +25,7 @@ const sway = /* glsl */ `
   uniform float uDTime, uQuake;
 `;
 export function makeShake(mat, key, amp = .38) {
+  if (gpu) return gpu.trussMaterial(mat, shakeUniforms, amp, key === 'qbsteel');
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDTime = shakeUniforms.uDTime; sh.uniforms.uQuake = shakeUniforms.uQuake;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + sway).replace('#include <begin_vertex>', /* glsl */ `
@@ -42,21 +45,8 @@ export function makeShake(mat, key, amp = .38) {
       #ifdef USE_INSTANCING
         qd = inverse(mat3(instanceMatrix)) * qd;
       #endif
-      transformed += qd;
-      #if defined(USE_MAP) && defined(USE_INSTANCING)
-      {
-        vec3 qn = normalize(mat3(instanceMatrix) * normal);
-        vec2 tuv = abs(qn.x) > 0.6 ? qp.zy : abs(qn.y) > 0.6 ? qp.xz : qp.xy;
-        tuv *= .82;
-        vMapUv = tuv;
-        #ifdef USE_NORMALMAP
-          vNormalMapUv = tuv;
-        #endif
-        #ifdef USE_ROUGHNESSMAP
-          vRoughnessMapUv = tuv;
-        #endif
-      }
-      #endif`);
+      transformed += qd;`);
+    if (key === 'qbsteel') girderShader(sh);
   };
   mat.customProgramCacheKey = () => 'shake' + key;
   return mat;
@@ -74,12 +64,11 @@ export function buildQB(tex) {
   const group = new THREE.Group(); group.name = 'QB';
   const ns = nodes();
   // lattice/rivet look: weathered grey-green steel
-  const steel = makeShake(new THREE.MeshStandardMaterial({ map: tex.metal_plate_diff, normalMap: tex.rusty_painted_metal_nor, roughnessMap: tex.rusty_painted_metal_rough,
-    color: new THREE.Color(.83, 1.13, 1.46), metalness: .36, roughness: .93, normalScale: new THREE.Vector2(.38, .38) }), 'qbsteel');
+  const steel = makeShake(girderPaint(tex, 0x525e5b), 'qbsteel');
   const geo = new THREE.BoxGeometry(1, 1, 1);
   const inst = new THREE.InstancedMesh(geo, steel, 4500);
-  const depth = makeShake(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'qbdepth');
-  const warm = makeShake(new THREE.MeshStandardMaterial({ color: 0x494740, roughness: .65, metalness: .21 }), 'qb-paint');
+  const depth = gpu ? undefined : makeShake(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'qbdepth');
+  const warm = makeShake(new THREE.MeshStandardMaterial({ color: 0x6b706e, roughness: .59, metalness: .21 }), 'qb-paint');
   const lamp = makeShake(new THREE.MeshBasicMaterial({ color: new THREE.Color(7.2, 4.89, 2.14) }), 'qb-lights');
   const fittings = new THREE.InstancedMesh(geo, warm, 4000);
   const lights = new THREE.InstancedMesh(geo, lamp, 200);
@@ -195,12 +184,16 @@ export function buildQB(tex) {
     const pier = (s, yTop, w, d) => {
       const g = new THREE.BoxGeometry(w, yTop + 6, d, 1, 1, 1); g.translate(0, (yTop - 6) / 2, 0);
       const p = g.attributes.position; for (let j = 0; j < p.count; j++) { const k = (p.getY(j) + 6) / (yTop + 6); p.setX(j, p.getX(j) * (1.12 - 0.12 * k)); p.setZ(j, p.getZ(j) * (1.12 - 0.12 * k)); }
-      const uv = g.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * w / 5, uv.getY(j) * (yTop + 6) / 5);
       g.computeVertexNormals();
+      masonryUV(g, 5);
       const m = new THREE.Mesh(g, gm); m.position.z = -s; m.castShadow = true; m.receiveShadow = true; group.add(m);
       // cutwater
-      const cw = new THREE.Mesh(new THREE.CylinderGeometry(w / 2 * 1.1, w / 2 * 1.15, Math.min(yTop, 14) + 6, 24, 1, false, 0, Math.PI), gm);
-      cw.position.set(0, (Math.min(yTop, 14) - 6) / 2, -s - d / 2 * (s > 0 ? 1 : -1)); cw.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2; group.add(cw);
+      const h = Math.min(yTop, 14) + 6;
+      const nose = new THREE.CylinderGeometry(w / 2 * 1.1, w / 2 * 1.15, h, 24, 1, false, 0, Math.PI);
+      nose.translate(0, h / 2 - 6, 0);
+      const cw = new THREE.Mesh(masonryUV(nose, 5, Math.PI * w / 2 * 1.125), gm);
+      cw.position.z = -s - d / 2 * (s > 0 ? 1 : -1); cw.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
+      cw.receiveShadow = true; group.add(cw);
     };
     for (const sg of [-1, 1]) { pier(sg * QB.cant, 12.5, 33, 42); pier(sg * QB.anch, 46.2, 30, 14); }
   }

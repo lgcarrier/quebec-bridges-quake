@@ -1,6 +1,7 @@
 // GPU twin of sim/constants.js deckDisp(): every mesh attached to the Pierre-Laporte deck moves with it.
 import * as THREE from 'three';
 import { PL } from '../sim/constants.js';
+import { gpu } from './backend.js';
 
 function roadUniforms() { return {
   uRear: { value: new THREE.Vector4(-900,0,0,1) },
@@ -138,6 +139,7 @@ export function deckVertexPatch(src, opts = {}) {
   return src.replace('#include <begin_vertex>', body);
 }
 export function patchDeckMaterial(mat, opts = {}, extra) {
+  if (gpu) return gpu.deckMaterial(mat, opts, opts.qb ? qbUniforms : deckUniforms);
   mat.onBeforeCompile = (sh, r) => {
     Object.assign(sh.uniforms, opts.qb ? qbUniforms : deckUniforms);
     sh.vertexShader = deckVertexPatch(sh.vertexShader, opts);
@@ -147,6 +149,8 @@ export function patchDeckMaterial(mat, opts = {}, extra) {
   return mat;
 }
 export function deckDepthMaterial(opts = {}) {
+  // WebGPURenderer reuses the visible material's positionNode for shadow maps.
+  if (gpu) return undefined;
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   return patchDeckMaterial(m, opts);
 }

@@ -1,6 +1,7 @@
 // Absolute-age debris fields stay attached to the same break on retry, seek,
 // slow hardware and the second bridge. Only S.shards can strike the windshield.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { fragmentRandom } from '../sim/shards.js';
 import { G, quakeIntensity, roadDisp, roadHeight } from '../sim/constants.js';
 
@@ -47,7 +48,7 @@ function plumeMesh(parent) {
   geometry.setAttribute('origin', new THREE.InstancedBufferAttribute(new Float32Array(MAX_CLOUDS * 4), 4).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('phase', new THREE.InstancedBufferAttribute(new Float32Array(MAX_CLOUDS * 4), 4).setUsage(THREE.DynamicDrawUsage));
   geometry.instanceCount = 0;
-  const material = new THREE.ShaderMaterial({
+  const material = gpu ? gpu.concretePlume(turbulence()) : new THREE.ShaderMaterial({
     uniforms: { noiseTile: {value: turbulence()} },
     transparent: true, depthWrite: false,
     vertexShader: /* glsl */ `

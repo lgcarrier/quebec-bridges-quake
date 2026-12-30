@@ -1,5 +1,6 @@
 // Small parts in metres. Batch immobile pieces within a moving parent by material.
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const V=(...p)=>new THREE.Vector3(...p);
@@ -103,9 +104,14 @@ function relief(style) {
 export function finishes(){
   const sheets={};
   function trim(color,roughness,metalness=0,style,tile,depth=.00018){
-    const m=new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:.31});
+    const Standard=gpu && style ? gpu.MeshStandardNodeMaterial : THREE.MeshStandardMaterial;
+    const m=new Standard({color,roughness,metalness,envMapIntensity:.31});
     if(style) {
       m.bumpMap=sheets[style]??=relief(style); m.bumpScale=depth; m.userData.tile=tile;
+      if(gpu){
+        m.colorNode=gpu.materialColor.rgb.mul(gpu.texture(m.bumpMap).r.mul(1.12).add(.04));
+        return m;
+      }
       m.onBeforeCompile=sh=>{
         sh.fragmentShader=sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
           diffuseColor.rgb *= 0.04 + 1.12 * texture2D(bumpMap,vBumpMapUv).r;`);
@@ -121,7 +127,7 @@ export function finishes(){
     hide:trim(0x594737,.57,0,'leather',.246,.00059), cloth:trim(0x82796d,.78,0,'weave',.182),
     wood:trim(0x623e2a,.48,.09,'ash',.188), vent:trim(0x625d56,.47,.32,'vent',.122),
     hemp:trim(0x806746,.75),
-    thread:trim(0xdb9b5a,.73), coat:trim(0x2e3734,.72,0,'weave',.20,.00037), coatEdge:trim(0x1f2526,.73,0,'weave',.063),
+    thread:trim(0xdb9b5a,.73),
     glow:new THREE.MeshBasicMaterial({color:0x8b6440}),
     led:new THREE.MeshBasicMaterial({color:0x80c5d3}), lettering:new THREE.MeshBasicMaterial({color:0xb6bdc7}),
     warning:new THREE.MeshBasicMaterial({color:0xf45833}), paint:new THREE.MeshPhysicalMaterial({ color:0x952629, roughness:.24, metalness:.57, clearcoat:1 })

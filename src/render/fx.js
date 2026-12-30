@@ -4,6 +4,7 @@ import { vehicleSpray } from './trainFx.js';
 import { DeckBurst } from './shards.js';
 import { breakEdges } from './breaks.js';
 import * as THREE from 'three';
+import { gpu } from './backend.js';
 
 const up = new THREE.Vector3(0,1,0);
 const ptsVS = /* glsl */ `
@@ -34,9 +35,12 @@ class Pool {
     g.setAttribute('aSize', new THREE.BufferAttribute(this.sz, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('aCol', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     this.uni = { uPx: { value: 800 } };
-    const m = new THREE.ShaderMaterial({ uniforms: this.uni, vertexShader: ptsVS, fragmentShader: ptsFS(soft), transparent: true, depthWrite: false,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
-    this.points = new THREE.Points(g, m); this.points.frustumCulled = false; this.points.renderOrder = additive ? 20 : 10;
+    this.points = gpu ? gpu.particleQuads(g, this.uni.uPx, additive, soft)
+      : new THREE.Points(g, new THREE.ShaderMaterial({
+        uniforms: this.uni, vertexShader: ptsVS, fragmentShader: ptsFS(soft), transparent: true, depthWrite: false,
+        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      }));
+    this.points.frustumCulled = false; this.points.renderOrder = additive ? 20 : 10;
   }
   emit(x, y, z, vx, vy, vz, life, size, grow, c, drag = 0.5, grav = 9.8) {
     const i = this.i; this.i = (this.i + 1) % this.n;
@@ -55,7 +59,7 @@ class Pool {
       this.col[i * 4] = this.c0[i * 4]; this.col[i * 4 + 1] = this.c0[i * 4 + 1]; this.col[i * 4 + 2] = this.c0[i * 4 + 2];
       this.col[i * 4 + 3] = this.c0[i * 4 + 3] * Math.min(1, k * 2.5) * Math.min(1, (1 - k) * 12 + 0.2);
     }
-    const g = this.points.geometry; g.attributes.position.needsUpdate = true; g.attributes.aSize.needsUpdate = true; g.attributes.aCol.needsUpdate = true;
+    const g = this.points.geometry; (g.attributes.centerPosition ?? g.attributes.position).needsUpdate = true; g.attributes.aSize.needsUpdate = true; g.attributes.aCol.needsUpdate = true;
   }
 }
 
@@ -75,7 +79,7 @@ export class FX {
     const sz = new Float32Array(N).fill(0.05); const sc = new Float32Array(N * 4); for (let i = 0; i < N; i++) sc.set([0.75, 0.8, 0.9, 0.55], i * 4);
     sg.setAttribute('aSize', new THREE.BufferAttribute(sz, 1)); sg.setAttribute('aCol', new THREE.BufferAttribute(sc, 4));
     this.snowUni = { uPx: { value: 800 } };
-    this.snow = new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: this.snowUni, vertexShader: ptsVS, fragmentShader: ptsFS(true), transparent: true, depthWrite: false }));
+    this.snow = gpu ? gpu.particleQuads(sg, this.snowUni.uPx, false, true) : new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: this.snowUni, vertexShader: ptsVS, fragmentShader: ptsFS(true), transparent: true, depthWrite: false }));
     this.snow.frustumCulled = false; scene.add(this.snow);
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3(); this._e = new THREE.Euler();
   }
@@ -150,7 +154,8 @@ export class FX {
     this.ropeMesh.count = k; this.ropeMesh.instanceMatrix.needsUpdate = true;
   }
   updateSnow(cam, t, wind) {
-    const p = this.snow.geometry.attributes.position; const R = 38, H = 26;
+    const { centerPosition, position } = this.snow.geometry.attributes;
+    const p = centerPosition ?? position; const R = 38, H = 26;
     const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
     for (let i = 0; i < this.snowN; i++) {
       const a = this.snowSeed[i * 3], b = this.snowSeed[i * 3 + 1], c = this.snowSeed[i * 3 + 2];

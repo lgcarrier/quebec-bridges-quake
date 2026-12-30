@@ -1,3 +1,4 @@
+import { rendererInfo } from './renderer-info.mjs';
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 const [out = 'qa-out/current', port = 8240, poses = 'driver:9,chase:9,hood:20,driver:24', w = '1600', h = '900', q = 2, bench = 0] = process.argv.slice(2);
@@ -16,11 +17,7 @@ try {
   await p.goto('http://127.0.0.1:'+port+'/?fixed=1&q='+q+'&camera=driver'+(process.env.ARGS||''));
   await p.waitForFunction(() => window.GAME?.ready || window.GAME?.error, null, { timeout:120000 });
   await p.evaluate(() => { if(GAME.error) throw Error(GAME.error); GAME.freeze(); GAME.start(); });
-  const data = await p.evaluate(() => {
-    const gl = GAME.renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
-    GAME.renderer.info.autoReset = false;
-    return { userAgent:navigator.userAgent, renderer:info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), images:{} };
-  });
+  const data = { ...await p.evaluate(rendererInfo), userAgent:await p.evaluate(() => navigator.userAgent), images:{} };
   data.loadMs = Date.now() - before;
   console.log(data);
   for (const pose of poses.split(',')) {
