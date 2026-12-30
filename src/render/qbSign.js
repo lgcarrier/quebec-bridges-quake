@@ -35,21 +35,62 @@ function signals(g) {
   g.moveTo(622, 273); g.lineTo(768, 412); g.lineTo(914, 273); g.stroke();
   g.fillStyle = '#10151788';
   for (let y = 46; y < 465; y += 13) g.fillRect(0, y, 1024, 3);
+  for (let x = 46; x < 986; x += 13) g.fillRect(x, 44, 2, 422);
 }
 
-export function portal(group, part, shake) {
+export function portal(group, part, shake, truss) {
   const s = -291.433;
   const xs = [-.275, 3.375, 7.025];
-  const panel = new THREE.PlaneGeometry(10.32, 1.935).translate(xs[1], 56.35, -s + .517);
+  const silver=0xd3d7d4, steel=0x9ba7a4, dark=0x4e595c;
+  // The diagonals share the bridge's steel batch. Keep the entire lower
+  // chord above the two cantilever lights on these same uprights.
+  const low=55.48,high=56.99,half=12.76;
+  for (const y of [low,high]) {
+    part(0,y,s,2*half,.148,.29,steel);
+    for(const side of [-1,1])part(0,y+side*.083,s,2*half,.029,.387,silver);
+  }
+  const node=i=>new THREE.Vector3(half*(i/7-1),i%2?high:low,-s);
+  for(let i=0;i<14;i++)truss(node(i),node(i+1),.15,.134);
+  for(let i=1;i<14;i++) {
+    const {x,y}=node(i);
+    for(const side of [-1,1])part(x,y+(i%2?-.07:.07),s+side*.149,.37,.254,.032,silver);
+  }
+  for(const side of [-1,1]) {
+    part(side*12.767,56.23,s,.094,1.882,.49,steel);
+    for(const y of [low,high]) {
+      part(side*12.666,y,s,.153,.34,.421,silver);
+      for(const z of [-.204,.204])part(side*12.693,y+(y===low?.245:-.245),s+z,.082,.069,.062,silver);
+    }
+  }
+  // The face, backing sheet and stiffeners sit in front of both flanges.
+  part(xs[1],56.35,s-.526,10.38,1.99,.18,0xbabdb9);
+  for(const y of [55.83,56.4,57.18])part(xs[1],y,s-.413,10.25,.053,.055,silver);
+  for(const dx of [-4.92,-3.65,-1.83,0,1.83,3.65,4.92]){
+    const x=xs[1]+dx;
+    part(x,56.32,s-.34,.1,1.91,.195,steel);
+    for(const y of [low,high]) {
+      part(x,y,s-.211,.175,.239,.082,silver);
+      part(x,y,s+.211,.175,.239,.054,steel);
+    }
+  }
+  const panel = new THREE.PlaneGeometry(10.32, 1.935).translate(xs[1], 56.35, -s + .621);
   const green = surface(2048, 384, identifier);
   const name = new THREE.Mesh(panel, shake(new THREE.MeshStandardMaterial({
     map: green, emissiveMap: green, emissive: 0xababab, roughness: .69,
   }), 'qb-name'));
   const leds = surface(1024, 512, signals);
   const boards = xs.map((x, i) => {
-    part(x, 54.53, s - .44, 1.37, 1.37, .39, 0x353839);
-    part(x, 55.26, s - .58, 1.46, .092, .76, 0x5c6063);
-    const g = new THREE.PlaneGeometry(1.33, 1.33).translate(x, 54.53, -s + .644);
+    for(const dx of [-.423,.423]){
+      part(x+dx,55.115,s-.107,.093,.81,.116,steel);
+      part(x+dx,54.84,s-.212,.156,.345,.139,dark);
+      part(x+dx,55.485,s+.156,.168,.27,.094,silver);
+    }
+    part(x,54.53,s-.456,1.37,1.37,.386,0x353839);
+    part(x,55.245,s-.583,1.46,.076,.69,dark);
+    for(const dx of [-.687,.687])part(x+dx,54.89,s-.714,.042,.646,.252,dark);
+    part(x,54.91,s-.243,1.17,.08,.067,steel);
+    part(x,54.2,s-.243,1.17,.08,.067,steel);
+    const g = new THREE.PlaneGeometry(1.33, 1.33).translate(x, 54.53, -s + .654);
     const uv = g.attributes.uv;
     for (let j = 0; j < uv.count; j++) uv.setX(j, uv.getX(j) * .5 + (i ? .5 : 0));
     return g;
@@ -58,7 +99,4 @@ export function portal(group, part, shake) {
     map: leds, color: new THREE.Color(3.8, 2.36, 1.45),
   }), 'qb-leds'));
   group.add(name, traffic);
-  part(xs[1], 56.35, s - .414, 10.38, 1.99, .19, 0xbabdb9);
-  for (const x of xs) part(x, 55.76, s, .19, 3.69, .48, 0xbbb9b7);
-  for (const y of [54.64, 55.36, 56.39]) part(0, y, s, 26.9, .16, .37, 0xc2c2b7);
 }

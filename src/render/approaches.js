@@ -7,7 +7,7 @@ import { bridgeFrame } from './frame.js';
 import { deckBaseY } from '../sim/constants.js';
 import { approachTraffic } from './approachTraffic.js';
 
-// Each break is in its own deck frame on 8 m parapet joints. The playable
+// Each opening uses the station coordinates of its own deck. The playable
 // interval (including both ends of the intro) keeps its original barriers.
 const east73 = [[613.75,653.75]];
 const west73 = [[693.75,749.75],[845.75,877.75]];

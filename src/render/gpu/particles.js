@@ -5,7 +5,7 @@ import {
   Mesh, NodeMaterial, NormalBlending, PlaneGeometry,
 } from 'three/webgpu';
 import {
-  attribute, cameraProjectionMatrix, dot, exp, float, mix, modelViewMatrix,
+  attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, dot, exp, float, mix, modelViewMatrix,
   positionGeometry, reference, smoothstep, texture, uniform, varying, vec2,
   vec3, vec4, viewportSize, wgslFn,
 } from 'three/tsl';
@@ -19,6 +19,47 @@ function transparent(additive = false) {
 
 const q = positionGeometry.xy;
 const corner = varying(q);
+
+// Keep the same world-space snow volume and air motion as winterAir.js.
+const blowingSnow = wgslFn(`
+fn blowingSnow(seed: vec4f, corner: vec2f, air: vec4f, eye: vec3f, view: mat4x4f) -> vec4f {
+  let scale=.8+.65*seed.w;
+  let phase=air.z*(.7+seed.y)+seed.z*31.;
+  let sink=.71+.84*seed.w;
+  let box=vec3f(70.,25.,70.);
+  let wind=vec3f(scale*air.x,0.,scale*air.y);
+  let start=seed.xyz*box+vec3f(sin(phase)*.55,-air.z*sink+.27*cos(phase),.46*cos(phase));
+  let p=(fract((start+wind-eye)/box+.5)-.5)*box;
+  let v=(view*vec4f(p,0.)).xyz;
+  let flow=(view*vec4f(air.w*scale+.44*cos(phase),-sink,-.4*air.w*scale,0.)).xy;
+  let u=normalize(flow+vec2f(.0001));
+  let w=.028+.044*seed.w;
+  let shift=corner.x*u*(w+.027*length(flow))+corner.y*vec2f(-u.y,u.x)*w;
+  let opacity=(.27+.46*seed.w)*smoothstep(1.65,4.,-v.z)*
+    (1.-smoothstep(.64,1.,max(abs(p.y)*.08,max(abs(p.x),abs(p.z))/35.)));
+  return vec4f(v.xy+shift,v.z,opacity);
+}`);
+
+export function flurryMaterial(wind) {
+  const mat = transparent();
+  const p = blowingSnow(attribute('seed','vec4'), q, uniform(wind), cameraPosition, cameraViewMatrix).toVar();
+  mat.vertexNode = cameraProjectionMatrix.mul(vec4(p.xyz,1));
+  const k = dot(corner,corner).mul(4).oneMinus().max(0);
+  mat.fragmentNode = vec4(1.14,1.1,1.04,k.mul(k).mul(varying(p.w)));
+  return mat;
+}
+
+export function shaftMaterial() {
+  const mat = transparent(true);
+  const mv = modelViewMatrix.mul(vec4(positionGeometry,1));
+  const light = varying(vec4(attribute('sampleRay','vec3'),mv.z.negate()));
+  mat.vertexNode = cameraProjectionMatrix.mul(mv);
+  const k = light.y.mul(light.y).oneMinus();
+  const f = smoothstep(3,14,light.w).mul(smoothstep(33,104,light.w).oneMinus());
+  const d = smoothstep(0,.16,light.x).mul(smoothstep(.22,1,light.x).oneMinus());
+  mat.fragmentNode = vec4(1,.56,.26,f.mul(k).mul(k).mul(d).mul(light.z));
+  return mat;
+}
 
 export function particleQuads(source, px, additive, soft) {
   const geo = new InstancedBufferGeometry().copy(new PlaneGeometry(1, 1));
@@ -46,19 +87,23 @@ export function concretePlume(tile) {
   const mv = modelViewMatrix.mul(vec4(origin.xyz,1));
   const c = phase.y.cos(), s = phase.y.sin();
   const rotated = vec2(c.mul(q.x).sub(s.mul(q.y)), s.mul(q.x).add(c.mul(q.y)));
-  mat.vertexNode = cameraProjectionMatrix.mul(mv.add(vec4(rotated.mul(origin.w),0,0)));
-  const mask = smoothstep(.8,4,mv.z.negate());
-  const light = dot(rotated, vec2(-1,1)).mul(.4).add(.47);
-  const params = varying(vec4(phase.x.mul(mask), phase.z, phase.w, light));
+  const shift = rotated.mul(origin.w);
+  mat.vertexNode = cameraProjectionMatrix.mul(mv.add(vec4(shift,0,0)));
+  const clearance = varying(origin.y.add(dot(shift,modelViewMatrix.element(1).xy)).add(phase.w.min(0)));
+  const mask = smoothstep(1.4,origin.w.mul(.54).add(5),mv.z.negate());
+  const light = dot(rotated, vec2(-1,.6)).mul(.71).add(.46);
+  const params = varying(vec4(phase.x.mul(mask), phase.z, phase.w.max(0), light));
   const curl = texture(tile,corner.add(.5)).gb.sub(.5);
-  const scale = params.y.mul(1.6).sin().mul(.12).add(.87);
-  const field = texture(tile,corner.mul(scale).add(.5).add(curl.mul(.16))).r;
+  const scale = params.y.mul(1.3).sin().mul(.11).add(.81);
+  const coord = corner.mul(scale).add(.5).add(curl.mul(.26));
+  const field = texture(tile,coord).r;
+  const shadow = texture(tile,coord.add(vec2(-.052,.029))).r;
   const dist = dot(corner,corner);
-  const density = smoothstep(.15,.84,field.add(.23).sub(dist.mul(3.1))).mul(smoothstep(.14,.25,dist).oneMinus());
-  const lit = params.w.add(field.mul(.81)).sub(.32).saturate();
-  const dust = mix(vec3(.073,.067,.066),vec3(.58,.435,.31),lit);
+  const density = smoothstep(.21,.92,field.add(.24).sub(dist.mul(2.8))).mul(smoothstep(.14,.25,dist).oneMinus());
+  const lit = params.w.add(field.sub(shadow).mul(.91)).add(dist.mul(.26)).saturate();
+  const dust = mix(vec3(.052,.055,.062),vec3(.84,.62,.43),lit.mul(lit));
   const mist = mix(vec3(.27,.34,.43),vec3(1.64,1.37,1.2),lit);
-  mat.fragmentNode = vec4(mix(dust,mist,params.z), density.mul(params.x));
+  mat.fragmentNode = vec4(mix(dust,mist,params.z), density.mul(params.x).mul(smoothstep(0,.73,clearance.abs())));
   return mat;
 }
 

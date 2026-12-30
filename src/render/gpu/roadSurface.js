@@ -1,10 +1,11 @@
 // Asphalt in deck metres, anchored to the undeformed panels. Store wetness
 // beside linear albedo so the normal, roughness and lamp response agree.
 import {
-  Fn, Loop, mix, normalGeometry, normalMap, normalViewGeometry, positionLocal,
+  Fn, Loop, mix, normalGeometry, normalMap, positionLocal,
   smoothstep, texture, uniform, uv, vec2, wgslFn,
 } from 'three/tsl';
-import { PL } from '../../sim/constants.js';
+import { PL, QB_ROAD } from '../../sim/constants.js';
+import { lampLookup } from '../bridgeLamps.js';
 
 const asphaltUV = wgslFn(`
 fn asphaltUV(p: vec2f) -> vec2f {
@@ -21,7 +22,7 @@ fn gapDistances(p: vec2f, g: vec4f, elapsed: f32, fatigue: f32) -> vec2f {
 
 const asphalt = wgslFn(`
 fn asphalt(p: vec2f, base: vec3f, roadRough: f32, snow: vec3f, joint: f32, joints: f32, cuts: vec2f,
-           gap: f32, top: f32, viewY: f32, qb: f32) -> vec4f {
+           gap: f32, top: f32, qb: f32) -> vec4f {
   let grit = saturate(0.5 + (roadRough-0.77)*3.0);
   let t = abs(p.x);
   let s = p.y;
@@ -33,19 +34,23 @@ fn asphalt(p: vec2f, base: vec3f, roadRough: f32, snow: vec3f, joint: f32, joint
   let lane = fract((t - 0.9 + 0.08*sin(s*0.21) + 0.16*(patches-0.5))/3.65)*3.65;
   let path = abs(abs(lane - 1.825) - 0.86);
   let track = 1.0 - smoothstep(0.07, 0.46, path + 0.32*(brine-0.5) + 0.12*(grit-0.5));
-  let salt = brine*brine * (1. - track*.94) * (.25 + .8*grit) * smoothstep(.16,.62,patches);
-  let curb = min(13.2-t, t-0.6);
-  let fringe = curb + 0.38*(patches-0.5) + 0.26*(spray-0.5) + 0.2*(grit-0.5);
-  let slush = (1.0 - smoothstep(0.06, 1.13, fringe)) * (0.1 + 1.15*brine*brine);
-  let bank = 1.0 - smoothstep(0.05, 0.33, fringe);
-  let wet = saturate(.33 + .36*track + .5*(.5-patches) + .16*(.5-spray)
-                   + .17*(.5-grit) - .5*slush - bank);
-  var col = base * (.56-.25*wet) * vec3f(0.95, 0.97, 1.0);
-  col += vec3f(0.102, 0.1, 0.095)*salt;
-  col = mix(col, snow*vec3f(0.71, 0.63, 0.55)*(0.5+grit), min(slush,1.0));
-  col = mix(col, snow*vec3f(1.07, 1.1, 1.17)*(0.65+0.6*brine), bank);
-  col *= 0.48 + 0.52*smoothstep(0.0, 0.55, curb);
-
+  // Damp curves left by different sets of wheels. A dry salt lip
+  // outlines the wet tracks, while remelted snow collects at the curb.
+  let rim = 1. - smoothstep(.03,.2,abs(path - .33 + .17*(brine-.5)));
+  let salt = brine*brine * (1. - track*.94) * (.31 + .83*grit + .53*rim) * smoothstep(.12,.6,patches);
+  let curb = min(13.2-t, t-.6);
+  let fringe = curb + .58*(patches-.5) + .38*(spray-.5) + .34*(grit-.5);
+  let runout = select(1.38,.51,t<6.);
+  let slush = (1. - smoothstep(.055,runout,fringe)) * (.21 + 1.47*brine*brine);
+  let bank = 1. - smoothstep(.05,runout*.47,fringe);
+  let pool = smoothstep(.43,.74,1. - patches + .24*(.5-spray) + .23*(.5-grit));
+  let wet = saturate(.19 + .44*track + .24*(.5-spray) + .22*(.5-grit)
+                   + pool*(.40+.065*track) - .26*slush - bank);
+  var col = base * (.61-.36*wet) * vec3f(.94,.97,1.);
+  col += vec3f(.142,.14,.134)*salt;
+  col = mix(col, snow*vec3f(.68,.64,.6)*(.48+grit), min(slush,1.));
+  col = mix(col, snow*vec3f(1.07,1.1,1.17)*(.53+.67*brine), bank);
+  col *= .21+.79*smoothstep(runout*.34,runout*.68,curb);
   // Québec has two-way traffic with double yellow paint. Pierre-Laporte
   // carries two separated carriageways, each with two dashed white lines.
   let wear = (0.52 + 0.38*spray) * smoothstep(0.04, 0.54, grit + 0.14*patches);
@@ -70,24 +75,33 @@ fn asphalt(p: vec2f, base: vec3f, roadRough: f32, snow: vec3f, joint: f32, joint
   steel *= 0.13 + 0.87*smoothstep(0.008, 0.022, abs(joint-0.295));
   col = mix(col, steel, joints);
 
-  let split = cuts.x;
+  let split = abs(cuts.x);
   let fissure = cuts.y;
   if (fissure < 2.0) {
     let crack = abs(fissure - 0.49*roadNoise(p*3.0) - 0.25*roadNoise(p*10.0));
     col *= 0.055 + 0.945*smoothstep(0.032, 0.135, crack);
     col += vec3f(0.07, 0.06, 0.05) * (1.0-smoothstep(0.13, 0.19, crack)) * smoothstep(0.08, 0.14, crack);
   }
-  let fracture = split - 0.22*roadNoise(p*8.5) - 0.46*roadNoise(p*2.3);
-  col = mix(0.12*vec3f(0.85, 0.76, 0.63)*(0.3+roadRough), col, smoothstep(0.0, 0.17, fracture));
-  col *= 0.21 + 0.79*smoothstep(0.02, 0.18, abs(fracture));
-  let torn = (1.0-smoothstep(0.08, 0.42, abs(fracture))) * (0.35 + 0.65*roadRough);
-  col *= mix(0.16 + 0.84*smoothstep(0.01, 0.29, split), 0.72, gap);
-  let aggregate = vec3f(0.21, 0.175, 0.13) * (0.21 + 0.9*roadRough + 0.45*roadNoise(p*24.0));
-  col = mix(col, aggregate, torn*0.76);
-  if (gap > 0.0 && abs(viewY) < 0.91) { col = mix(col, aggregate, 0.53*gap); }
+  if (cuts.x < 0.) {
+    let row = abs(fract((s+2.)*.25)*4.-2.);
+    col *= 1.-.78*(1.-smoothstep(.016,.125,row+.085*(grit-.5)))*smoothstep(0.,.23,gap);
+  }
+  let lip = 1.-smoothstep(.17,.69,split);
+  if (split < 1.15) {
+    let fracture = split - 0.22*roadNoise(p*8.5) - 0.46*roadNoise(p*2.3);
+    col = mix(0.11*vec3f(0.85, 0.76, 0.63)*(0.3+roadRough), col, smoothstep(0.0, 0.17, fracture));
+    col *= 0.21 + 0.79*smoothstep(0.02, 0.18, abs(fracture));
+    let torn = (1.0-smoothstep(0.08, 0.42, abs(fracture))) * (0.35 + 0.65*roadRough);
+    col *= 0.16 + 0.84*smoothstep(0.01, 0.29, split);
+    let aggregate = vec3f(0.21, 0.175, 0.13) * (0.21 + 0.9*roadRough + 0.45*roadNoise(p*24.0));
+    col = mix(col, aggregate, torn*.77);
+    col *= 1. - lip*.52;
+    col += vec3f(.13,.122,.1)*torn*smoothstep(.57,.77,grit);
+  }
+  col *= 1.-.32*gap;
 
-  if (top < 0.5) { return vec4f(vec3f(.061,.055,.047)*(0.36 + roadRough + patches*0.21), 0.01); }
-  return vec4f(col, wet);
+  if (top < 0.5) { return vec4f(vec3f(.023,.022,.024)*(.32 + roadRough + patches*.51), 0.01); }
+  return vec4f(col, wet*(1.-lip)*(1.-gap));
 }
 
 fn roadBand(x: f32, a: f32, b: f32, aa: f32) -> f32 {
@@ -102,25 +116,23 @@ fn roadNoise(p: vec2f) -> f32 {
   return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 }`);
 
-// Analytic lights for the four nearest lamp pairs. Add their combined diffuse
+// Analytic lights for the three nearest lamp pairs. Add their combined diffuse
 // and specular contribution before the material goes through fog and bloom.
+const bridgeLamp=wgslFn(lampLookup(true));
 const lamps = wgslFn(`
-fn roadLamps(s: f32, top: f32, p: vec3f, eye: vec3f, failure: f32, start: f32, spacing: f32,
+fn roadLamps(deck: vec2f, top: f32, p: vec3f, eye: vec3f, failure: f32, qb: f32,
              surface: vec4f, rough: f32) -> vec3f {
   if (top <= 0.5) { return vec3f(0.0); }
   let v = normalize(eye - p);
-  let k0 = floor((s-start)/spacing);
+  let x = deck.x + qb*(${QB_ROAD.offset.toFixed(1)});
   let r = max(rough, 0.08);
   let a2 = r*r*r*r;
   var light = vec3f(0.0);
-  for (var k = -1; k <= 2; k++) {
-    let idx = k0 + f32(k);
-    let ls = start + idx*spacing;
-    if (abs(ls) > ${PL.anch + 300}) { continue; }
+  for (var k = -1; k <= 1; k++) {
     for (var side = -1; side <= 1; side += 2) {
-      let id = idx*2.0 + select(0.0, 1.0, side > 0);
-      let power = step(failure, fract(sin(id*12.9898)*43758.5453));
-      let ray = vec3f(f32(side)*11.6 - p.x, 10.3, -ls - p.z);
+      let lamp=bridgeLamp(deck.y,f32(side),f32(k),qb>.5,failure);
+      if(lamp.w==0. || abs(deck.y-lamp.z)>lamp.y*2.68) { continue; }
+      let ray = vec3f(lamp.x-x, lamp.y, deck.y-lamp.z);
       let d2 = dot(ray, ray);
       let l = ray * inverseSqrt(d2);
       let h = normalize(l + v);
@@ -128,13 +140,13 @@ fn roadLamps(s: f32, top: f32, p: vec3f, eye: vec3f, failure: f32, start: f32, s
       let d = nh*nh*(a2-1.0) + 1.0;
       let distribution = a2 / (3.14159*d*d);
       let fresnel = 0.04 + 0.96*pow(1.0 - saturate(dot(v, h)), 5.0);
-      let falloff = smoothstep(0.35, 0.75, l.y) * max(l.y, 0.0) * 83.0 * power / (d2 + 1.0);
+      let falloff = smoothstep(0.35, 0.75, l.y) * max(l.y, 0.0) * 83.0 / (d2 + 1.0);
       light += vec3f(1.0, 0.74, 0.46) * falloff *
         (surface.rgb / 3.14159 + distribution*fresnel*0.25*(0.4 + surface.a));
     }
   }
   return light;
-}`);
+}`,[bridgeLamp]);
 
 export function roadSurface(mat, u, gap, road, qb) {
   const p = uv();
@@ -153,14 +165,14 @@ export function roadSurface(mat, u, gap, road, qb) {
     return closest;
   })();
   const surface = asphalt(p, base, roadRough, snow, joint, joints, distances,
-    gap, normalGeometry.y, normalViewGeometry.y, qb ? 1 : 0).toVar();
-  const rough = mix(.84, .31, surface.a).mul(roadRough.mul(.5).add(.61));
+    gap, normalGeometry.y, qb ? 1 : 0).toVar();
+  const rough = mix(.88, .245, surface.a).mul(roadRough.mul(.5).add(.61));
   if (qb) mat.aoNode = mix(.76, 1, smoothstep(395, 427, p.y.abs()));
   mat.colorNode = surface.rgb;
   mat.roughnessNode = mix(rough, .37, joints);
   mat.normalNode = normalMap(texture(mat.normalMap, duv).xyz,
-    uniform(mat.normalScale).mul(surface.a.mul(.46).oneMinus()));
+    uniform(mat.normalScale).mul(surface.a.mul(.62).oneMinus()));
   const failure = uniform(0).onRenderUpdate(() => road.lampFail.value);
-  mat.emissiveNode = lamps(p.y, normalGeometry.y, positionLocal, uniform(road.camLocal.value),
-    failure, road.lampStart, road.lampStep, surface, mat.roughnessNode);
+  mat.emissiveNode = lamps(p, normalGeometry.y, positionLocal, uniform(road.camLocal.value),
+    failure, qb ? 1 : 0, surface, mat.roughnessNode);
 }

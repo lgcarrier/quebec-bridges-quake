@@ -4,9 +4,30 @@ import { driverHand, gloveMaterial, gripAngle, rimRadius } from './hands.js';
 const pi=Math.PI;
 const ring=(g,m,r,t,x,y,z,segments=48)=>mesh(g,m,new THREE.TorusGeometry(r,t,22,segments),x,y,z);
 
+// The column shroud stays still. Its rear section drops underneath the
+// instrument lens, and the two bosses pick up the stalks at their roots.
+function shroud(column,m){
+  const shell=group(column);
+  box(shell,m.plastic,.129,.081,.222,0,-.063,-.201,.021,-.422);
+  box(shell,m.plastic,.120,.091,.079,0,-.0105,-.0855,.019);
+  for(const s of [-1,1]){
+    // Match the downward bend of the stalk where it exits the housing.
+    const socket=group(shell,s*.060,.017,-.093);
+    socket.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),
+      new THREE.Vector3(s,-.59,-.53).normalize());
+    mesh(socket,m.plastic,new THREE.CylinderGeometry(.016,.022,.032,24));
+    mesh(socket,m.plastic,new THREE.CylinderGeometry(.017,.017,.003,24),0,.012);
+  }
+  batch(shell);
+}
+
 // A trimmed rim, two rubberized wheel switches, and a recessed mountain emblem.
 function rim(w,m){
   const r=rimRadius;
+  // A short spindle bridges the running clearance behind the rotating hub.
+  mesh(w,m.darkMetal,new THREE.CylinderGeometry(.026,.026,.030,32),0,0,-.05,pi/2);
+  mesh(w,m.plastic,new THREE.CylinderGeometry(.048,.037,.035,48),0,0,-.0265,pi/2);
+  ring(w,m.darkMetal,.038,.0013,0,0,-.041,48);
   ring(w,m.black,r,.0188,0,0,0,112);
   const polar=(a,r,z)=>[Math.cos(a)*r,Math.sin(a)*r,z];
   for(const sign of [-1,1]){
@@ -24,15 +45,17 @@ function rim(w,m){
     // sculpted spokes with metal reveals
     box(w,m.alloy,.123,.059,.029,sign*.106,-.018,-.003,.013,0,0,sign*.19);
     box(w,m.plastic,.121,.056,.03,sign*.107,-.021,0,.011,0,0,sign*.19);
-    box(w,m.lacquer,.078,.043,.013,sign*.115,-.020,.014,.006,0,0,sign*.19);
-    const buttons=group(w,sign*.115,-.020,.023,0,0,sign*.19);
+    // Keep all three keys on the exposed spoke, outside the horn pad.
+    const buttons=group(w,sign*.1295,-.016,.023,0,0,sign*.19);
+    box(buttons,m.lacquer,.060,.043,.013,0,0,-.009,.006);
     // Ribbed rocker with backlit cruise, lane and sound pictograms.
     for(const j of [-1,0,1]) {
-      box(buttons,m.black,.021,.036,.008,j*.023,0,0,.002);
+      const xKey=j*.0175;
+      box(buttons,m.black,.016,.036,.008,xKey,0,0,.002);
       const ink=(...points)=>tube(buttons,m.lettering,
-        points.map(([x,y])=>[.023*j+x*.001,y*.001,.00464]),.0005,9,5);
+        points.map(([x,y])=>[xKey+x*.001,y*.001,.00438]),.0005,9,5);
       if(j===0){
-        box(buttons,m.darkMetal,.016,.007,.004,0,0,.005,.002);
+        box(buttons,m.darkMetal,.014,.007,.004,0,0,.005,.002);
         for(let k=-3;k<=3;k++)box(buttons,m.alloy,.0008,.005,.0009,k*.002,0,.007);
         ink([-4,10],[4,10]);ink([0,6],[0,14]);ink([-4,-10],[4,-10]);
       }else if(j===sign){
@@ -100,6 +123,7 @@ function rim(w,m){
 
 export function steering(root,m,geometry) {
   const column=group(root,-.38,1.121,-.354,-.32);
+  shroud(column,m);
   const wheel=group(column);
   wheel.name='Steering wheel';
   rim(wheel,m);
@@ -118,6 +142,6 @@ export function steering(root,m,geometry) {
       wheel.rotation.z+=THREE.MathUtils.clamp((target-wheel.rotation.z)*response,-dt*5.9,dt*5.9);
     }
     previousTime=time; previousSteer=steer;
-    left(wheel.rotation.z); right(wheel.rotation.z);
+    left(wheel.rotation.z,root); right(wheel.rotation.z,root);
   };
 }

@@ -3,21 +3,26 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bridgeDetails, towerRibs } from './bridgeDetails.js';
-import { rampMouths } from './approaches.js';
-import { PL, deckBaseY } from '../sim/constants.js';
-import { patchDeckMaterial, deckDepthMaterial, deckUniforms } from './deckShader.js';
+import { roadBarriers } from './guardrails.js';
+import { plSigns } from './plSigns.js';
+import { plowedShoulders } from './snowbanks.js';
+import { PL, DECK_HALF, QB_ROAD, deckBaseY } from '../sim/constants.js';
+import { patchDeckMaterial, deckDepthMaterial, deckUniforms, TOWER_GLSL } from './deckShader.js';
 import { gpu } from './backend.js';
+import { pierreLaporteLamps, lampLookup } from './bridgeLamps.js';
 
 export const COLS_E = [0, 2.25, 4.5, 6.1, 7.9, 8.35, 10.5, 12.6, 14.6];
 export const COLS = [...COLS_E.slice(1).map((v) => -v).reverse(), ...COLS_E];
 export const S_MIN = -PL.anch - 330, S_MAX = PL.anch + 360;
-export const LAMP_STEP = 48, LAMP_T = 13.55;
-export const LAMP_S0 = -PL.anch - 300;
-export const CABLE_T = 14.6, TOWER_TOP = 127.0, CABLE_MID = deckBaseY(0) + 2.6, LEG_T = 16.7;
+export { LAMP_S0, LAMP_STEP, LAMP_T } from './bridgeLamps.js';
+export const CABLE_T = DECK_HALF, TOWER_TOP = 127.0, CABLE_MID = deckBaseY(0) + 2.6, LEG_T = 16.7;
+const SADDLE_Y = TOWER_TOP + 3.03;
 export function cableY(s) {
-  const a = Math.abs(s), T = PL.tower;
-  if (a <= T) { const k = s / T; return CABLE_MID + (TOWER_TOP - CABLE_MID) * k * k; }
-  if (a <= PL.anch) { const k = (a - T) / PL.side; const yA = deckBaseY(PL.anch) + 1.5; return TOWER_TOP + (yA - TOWER_TOP) * k - 9 * Math.sin(Math.PI * k); }
+  const a = Math.abs(s), T = PL.tower, d = Math.abs(a - T);
+  // Round the last six metres of both spans onto the saddle.
+  const run = d < 6 ? d * (d / 6) * (2 - d / 6) : d;
+  if (a <= T) return CABLE_MID + (SADDLE_Y - CABLE_MID) * (1 - run / T) ** 2;
+  if (a <= PL.anch) { const k = run / PL.side; const yA = deckBaseY(PL.anch) + 1.5; return SADDLE_Y + (yA - SADDLE_Y) * k - 9 * Math.sin(Math.PI * k); }
   return deckBaseY(s);
 }
 export const hangerS = () => {
@@ -65,41 +70,47 @@ export function girderShader(sh) {
 export function masonryUV(g, tile, perimeter = 0) {
   const { position: p, normal: n, uv } = g.attributes;
   for (let i = 0; i < p.count; i++) {
-    if (Math.abs(n.getY(i)) > .9) uv.setXY(i, p.getX(i)/tile, p.getZ(i)/tile);
+    const nx=Math.abs(n.getX(i)), ny=Math.abs(n.getY(i)), nz=Math.abs(n.getZ(i));
+    if (ny >= Math.max(nx,nz)) uv.setXY(i, p.getX(i)/tile, p.getZ(i)/tile);
     else {
-      const x = perimeter ? uv.getX(i)*perimeter : Math.abs(n.getX(i)) > .7 ? p.getZ(i) : p.getX(i);
+      const x = perimeter ? uv.getX(i)*perimeter : nx > nz ? p.getZ(i) : p.getX(i);
       uv.setXY(i, x/tile, p.getY(i)/tile);
     }
   }
   return g;
 }
 
-export function buildPL(tex, opts = {}) {
-  const group = new THREE.Group(); group.name = 'PL';
-  const dU = patchDeckMaterial;
-  buildRoad(group,tex,opts);
+export function buildSuspension(group, tex) {
+  // Each hanger pair is centred on a truss node. The end spans have a
+  // different pitch from the centre span, so split each bay individually.
+  const hs = hangerS();
+  const joints = [-PL.anch, -PL.tower, ...hs, PL.tower, PL.anch].sort((a, b) => a - b);
+  const stations = [joints[0]];
+  for (let j = 1; j < joints.length; j++) stations.push((joints[j-1] + joints[j]) / 2, joints[j]);
   // ---------- stiffening truss + floor system ----------
   {
-    const PAN = PL.hanger / 2; const s0 = -PL.anch, n = Math.round((2 * PL.anch) / PAN);
-    const tm = dU(girderPaint(tex, 0x484945), {floor:true}, girderShader);
-    const inst = new THREE.InstancedMesh(box(1, 1, 1), tm, n * 14 + 20);
-    let i = 0; const D = 7.3;
-    const P = (t, s, dy) => new THREE.Vector3(t, deckBaseY(s) - 0.55 - dy, -s);
-    for (let k = 0; k < n; k++) {
-      const sa = s0 + k * PAN, sb = sa + PAN;
+    const n = stations.length - 1;
+    const tm = patchDeckMaterial(girderPaint(tex, 0x484945), {floor:true}, girderShader);
+    const inst = new THREE.InstancedMesh(box(1, 1, 1), tm, n * 14 + 6);
+    inst.name = 'PL truss';
+    let i = 0; const D = 7;
+    const P = (t, s, dy) => new THREE.Vector3(t, deckBaseY(s) - .86 - dy, -s);
+    for (let k = 0; k <= n; k++) {
+      const sa = stations[k], sb = stations[k+1];
       for (const side of [-1, 1]) {
         const t = side * 14.2;
+        member(inst, i++, P(t, sa, 0), P(t, sa, D), 0.45, 0.45, new THREE.Vector3(0, 0, 1));
+        member(inst, i++, P(t, sa, D), P(0, sa, .015), .25, .25);
+        if (k === n) continue;
         member(inst, i++, P(t, sa, 0), P(t, sb, 0), 0.75, 1.0);
         member(inst, i++, P(t, sa, D), P(t, sb, D), 0.75, 0.9);
         if (k % 2 === 0) member(inst, i++, P(t, sa, D), P(t, sb, 0), 0.5, 0.5); else member(inst, i++, P(t, sa, 0), P(t, sb, D), 0.5, 0.5);
-        member(inst, i++, P(t, sa, 0), P(t, sa, D), 0.45, 0.45, new THREE.Vector3(0, 0, 1));
       }
       member(inst, i++, P(-14.2, sa, D * 0.92), P(14.2, sa, D * 0.92), 0.5, 0.8);           // floor beam / cross frame bottom
-      member(inst, i++, P(-14.2, sa, 0.4), P(14.2, sa, 0.4), 0.35, 1.0);                    // under-deck beam
+      member(inst, i++, P(-14.2, sa, .015), P(14.2, sa, .015), 0.35, 1.0);                  // under-deck beam
+      if (k === n) break;
       member(inst, i++, P(-14.2, sa, D), P(14.2, sb, D), 0.25, 0.25);                       // bottom lateral X
       member(inst, i++, P(14.2, sa, D), P(-14.2, sb, D), 0.25, 0.25);
-      member(inst, i++, P(-14.2, sa, D), P(0, sa, 0.4), 0.25, 0.25);                        // cross-frame diagonals
-      member(inst, i++, P(14.2, sa, D), P(0, sa, 0.4), 0.25, 0.25);
     }
     if (gpu) {
       const centers = new THREE.InstancedBufferAttribute(new Float32Array(i * 2), 2);
@@ -112,19 +123,28 @@ export function buildPL(tex, opts = {}) {
   }
   // ---------- towers ----------
   let towerMat = girderPaint(tex, 0x999994);
+  const towerVertex = (sh) => {
+    Object.assign(sh.uniforms, deckUniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uDTime, uQuake;\n' + TOWER_GLSL)
+      .replace('#include <begin_vertex>', 'vec3 transformed = position + towerDrift(position.y, position.z);');
+  };
   if (gpu) towerMat = gpu.towerMaterial(towerMat, deckUniforms);
   else towerMat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, deckUniforms);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      float band = abs(fract((vNormalMapUv.y*4.-10.)/5.75+.5)-.5);
+    towerVertex(sh);
+    sh.vertexShader = 'varying float vTowerY;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vTowerY = position.y;');
+    sh.fragmentShader = 'varying float vTowerY;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float band = abs(fract((vTowerY-10.)/5.75+.5)-.5);
       float splice = 1.0-smoothstep(.008,.026,band);
       float runoff = smoothstep(.78, .91, texture2D(roughnessMap, vNormalMapUv*vec2(1.67,.47)).g);
       diffuseColor.rgb *= mix(vec3(1.), vec3(.81,.72,.63), runoff) * (1.0-.33*splice);
     `);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uDTime, uQuake;')
-      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position); float hk = clamp(position.y / 127.0, 0.0, 1.0); transformed.z += uQuake * 1.1 * hk * hk * sin(1.31 * uDTime + position.z * 0.01); transformed.x += uQuake * 0.6 * hk * hk * sin(1.7 * uDTime + 0.7);');
   };
-  if (!gpu) towerMat.customProgramCacheKey = () => 'tower';
+  let towerDepth;
+  if (!gpu) {
+    towerDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    towerDepth.onBeforeCompile = towerVertex;
+    towerDepth.customProgramCacheKey = towerMat.customProgramCacheKey = () => 'tower';
+  }
   {
     const legShape = (w, d, notch) => {
       const sh = new THREE.Shape(); const a = w / 2, b = d / 2, n = notch;
@@ -132,8 +152,8 @@ export function buildPL(tex, opts = {}) {
       sh.lineTo(-a + n, b); sh.lineTo(-a + n, b - n); sh.lineTo(-a, b - n); sh.lineTo(-a, -b + n); sh.lineTo(-a + n, -b + n); sh.lineTo(-a + n, -b);
       return sh;
     };
-    const legGeo = (y0, y1, wb, wt, tb, tt) => {
-      const g = new THREE.ExtrudeGeometry(legShape(1, 1, 0.16), { depth: 1, bevelEnabled: false, steps: 12 });
+    const legGeo = (y0, y1, wb, wt, tb, tt, steps = 12) => {
+      const g = new THREE.ExtrudeGeometry(legShape(1, 1, 0.16), { depth: 1, bevelEnabled: false, steps });
       g.rotateX(-Math.PI / 2); // extrude along +Y
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
@@ -151,7 +171,7 @@ export function buildPL(tex, opts = {}) {
       const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false, curveSegments: 24 });
       g.translate(0, 0, -thick / 2); return g;
     };
-    const caisson = masonryUV(new THREE.CylinderGeometry(1, 1, 7.5, 40).scale(21, 1, 6.5), 4, 92);
+    const caisson = masonryUV(new THREE.CylinderGeometry(1, 1, 7.5, 40).scale(22.5, 1, 7.8), 4, 100);
     const concrete = new THREE.MeshStandardMaterial({
       map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor,
       roughnessMap: tex.concrete_wall_008_rough, color: 0x9a9da1, roughness: .96,
@@ -161,15 +181,33 @@ export function buildPL(tex, opts = {}) {
       for (const side of [-1, 1]) parts.push(legGeo(5.5, TOWER_TOP + 1.5, 4.4, 3.1, side * 17.6, side * 15.9));
       parts.push(archBeam(TOWER_TOP - 13, TOWER_TOP + 1.0, 34, 3.2, 12.2, 7.5));
       parts.push(archBeam(deckBaseY(ts) - 16.0, deckBaseY(ts) - 9.6, 36, 3.0, 13.5, 4.0));
-      towerRibs(parts, TOWER_TOP);
-      // saddle housings
-      for (const side of [-1, 1]) { const b = box(3.4, 2.2, 6.5); b.translate(side * 15.6, TOWER_TOP + 2.6, 0); parts.push(b); }
+      towerRibs(parts, TOWER_TOP, legGeo);
+      for (const side of [-1, 1]) {
+        // Flared foot on the caisson, and a wide sliding bearing below the
+        // bottom chord to allow for relative sway of the deck and tower.
+        parts.push(box(5.1,.28,5.7).translate(side*17.6,6.34,0));
+        parts.push(box(4.75,.32,5.39).translate(side*17.6,6.61,0));
+        const seat = deckBaseY(ts) - 9.6;
+        parts.push(box(2.22,.25,2.85).translate(side*14.2,seat+.09,0));
+        parts.push(box(1.54,.96,2.24).translate(side*14.2,seat+.65,0));
+        parts.push(box(1.99,.35,2.56).translate(side*14.2,seat+1.23,0));
+        // Open saddle with two cheeks and a keeper over the cable.
+        const x = side * 15.6;
+        parts.push(box(3.45,.55,4.22).translate(x,TOWER_TOP+1.66,0));
+        parts.push(box(1.46,.83,1.48).translate(x,SADDLE_Y-.73,0));
+        for (const sign of [-1,1]) {
+          parts.push(box(.32,1.31,3.89).translate(x+sign*.599,SADDLE_Y-.49,0));
+          parts.push(box(.22,.36,.44).translate(x+sign*.599,SADDLE_Y+.32,0));
+        }
+        parts.push(box(1.51,.16,.44).translate(x,SADDLE_Y+.53,0));
+      }
       const g = mergeGeometries(parts.map((p) => p.index ? p.toNonIndexed() : p));
       g.computeVertexNormals();
-      const uv = new Float32Array(g.attributes.position.count * 2); const pp = g.attributes.position;
-      for (let i = 0; i < pp.count; i++) { uv[i * 2] = (pp.getX(i) + pp.getZ(i)) * 0.25; uv[i * 2 + 1] = pp.getY(i) * 0.25; }
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      // Project horizontal surfaces onto XZ too. A height-only UV leaves
+      // the tops of the bearings and saddles sampling one line of paint.
+      masonryUV(g, 4);
       const mesh = new THREE.Mesh(g, towerMat); mesh.position.z = -ts; mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.customDepthMaterial = towerDepth;
       group.add(mesh);
       // pier caisson
       const pier = new THREE.Mesh(caisson, concrete);
@@ -179,38 +217,50 @@ export function buildPL(tex, opts = {}) {
   // ---------- main cables ----------
   {
     const geos = [];
+    // Preserve exact rings at hangers, saddles and both anchor sockets.
+    // Arc-length resampling would skip the fittings near the steep crests.
+    const samples = [stations[0]];
+    for (let i=1; i<stations.length; i++) {
+      const a = stations[i-1], b = stations[i];
+      const count = Math.abs(a) === PL.tower || Math.abs(b) === PL.tower ? 12 : 5;
+      for (let k=1; k<=count; k++) samples.push(THREE.MathUtils.lerp(a,b,k/count));
+    }
+    const segments = samples.length - 1;
     for (const side of [-1, 1]) {
-      const pts = [];
-      for (let s = -PL.anch; s <= PL.anch + 0.01; s += 6) {
-        let t = side * CABLE_T; const a = Math.abs(s);
-        if (a > PL.tower - 1) t = side * (CABLE_T + (15.6 - CABLE_T) * Math.max(0, 1 - (a - PL.tower) / 30));
-        pts.push(new THREE.Vector3(t, cableY(s), -s));
-      }
-      const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-      const cable = new THREE.TubeGeometry(path, 600, .36, 10, false);
+      const path = new THREE.Curve();
+      path.getUtoTmapping = u => u;
+      path.getPoint = (u, p = new THREE.Vector3()) => {
+        const f = u * segments, i = Math.min(Math.floor(f), segments-1);
+        const s = THREE.MathUtils.lerp(samples[i], samples[i+1], f-i);
+        const a = Math.abs(s), crown = 1 - THREE.MathUtils.smoothstep(Math.abs(a-PL.tower), 3, 16);
+        const socket = THREE.MathUtils.smoothstep(a, PL.anch-17, PL.anch-5);
+        return p.set(side * (CABLE_T + crown + 2.8 * socket), cableY(s), -s);
+      };
+      const cable = new THREE.TubeGeometry(path, segments, .36, 10, false);
       const uv = cable.attributes.uv, wraps = path.getLength() / (2 * Math.PI * .36);
       for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * wraps);
       geos.push(cable);
     }
-    const cm = dU(girderPaint(tex, 0x939692), { cable: true, scale: '0.8 * clamp(1.0 - (lp3.y - 50.0) / 90.0, 0.0, 1.0)' });
-    const mesh = new THREE.Mesh(mergeGeometries(geos), cm); mesh.castShadow = true; mesh.customDepthMaterial = deckDepthMaterial({ scale: '0.8' }); mesh.frustumCulled = false;
+    const cm = patchDeckMaterial(girderPaint(tex, 0x939692), { cable: true });
+    const mesh = new THREE.Mesh(mergeGeometries(geos), cm); mesh.castShadow = true; mesh.customDepthMaterial = deckDepthMaterial({ cable: true }); mesh.frustumCulled = false;
+    mesh.name = 'PL main cables';
     mesh.receiveShadow = true; group.add(mesh);
   }
   // ---------- hangers ----------
-  const hs = hangerS();
-  const hm = dU(new THREE.MeshStandardMaterial({ color: 0x90928f, roughness: .48, metalness: .52 }), { hanger: true, scale: 'clamp(1.0 - (lp3.y - 55.0) / 120.0, 0.6, 1.0)' });
-  const hangers = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.079, 0.079, 1, 9), hm, hs.length * 4);
+  const hm = patchDeckMaterial(new THREE.MeshStandardMaterial({ color: 0x90928f, roughness: .48, metalness: .52 }), { cable: true });
+  // Both ends are recessed into fittings, so omit the hidden end caps.
+  const hangers = new THREE.InstancedMesh(new THREE.CylinderGeometry(.079,.079,1,9,1,true), hm, hs.length * 4);
   const hangerIndex = [];
   {
     let i = 0;
     for (const s of hs) for (const side of [-1, 1]) {
-      const yb = deckBaseY(s) + 0.2, yt = cableY(s);
       for (const off of [-0.35, 0.35]) {
+        const yb = deckBaseY(s + off) + .17, yt = cableY(s + off) - .52;
         const m4 = new THREE.Matrix4().compose(new THREE.Vector3(side * CABLE_T, (yb + yt) / 2, -(s + off)), new THREE.Quaternion(), new THREE.Vector3(1, yt - yb, 1));
         hangers.setMatrixAt(i, m4); hangerIndex.push({ s, side, i, m: m4.clone() }); i++;
       }
     }
-    hangers.castShadow = true; hangers.customDepthMaterial = deckDepthMaterial(); hangers.frustumCulled = false;
+    hangers.castShadow = true; hangers.customDepthMaterial = deckDepthMaterial({ cable: true }); hangers.frustumCulled = false;
     group.add(hangers);
   }
   // ---------- anchorages ----------
@@ -225,36 +275,16 @@ export function buildPL(tex, opts = {}) {
       const b = new THREE.Mesh(anchor, am); b.position.set(side * 18.5, y - 6, -s); b.castShadow = true; b.receiveShadow = true; group.add(b);
     }
   }
-  // ---------- lamp posts ----------
-  const lamps = [];
-  for (let k = 0; ; k++) {
-    const s = LAMP_S0 + k * LAMP_STEP;
-    if (s > PL.anch + 300) break;
-    for (const side of [-1, 1]) {
-      const cut = rampMouths(false,side).find(([lo,hi])=>s>lo && s<hi);
-      const station = !cut ? s : s-cut[0] < cut[1]-s ? cut[0]-2 : cut[1]+2;
-      lamps.push({ s: station, side, id: k * 2 + (side > 0 ? 1 : 0) });
-    }
-  }
-  {
-    const pole = new THREE.CylinderGeometry(0.11, 0.16, 10.6, 8); pole.translate(0, 5.3, 0);
-    const arm = new THREE.CylinderGeometry(0.07, 0.07, 2.2, 6); arm.rotateZ(Math.PI / 2); arm.translate(-1.05, 10.45, 0);
-    const head = box(0.9, 0.18, 0.4); head.translate(-1.95, 10.32, 0);
-    const pg = mergeGeometries([pole, arm, head]);
-    const pm = dU(new THREE.MeshStandardMaterial({ color: 0x8f9296, roughness: 0.5, metalness: 0.7 }), {});
-    const inst = new THREE.InstancedMesh(pg, pm, lamps.length);
-    const lens = new THREE.InstancedMesh(box(0.8, 0.05, 0.32), dU(new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.2, 2.0) }), {}), lamps.length);
-    lamps.forEach((L, i) => {
-      const y = deckBaseY(L.s); const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), L.side > 0 ? 0 : Math.PI);
-      inst.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(L.side * LAMP_T, y + 0.85, -L.s), q, new THREE.Vector3(1, 1, 1)));
-      lens.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(L.side * (LAMP_T - 1.95), y + 0.85 + 10.2, -L.s), q, new THREE.Vector3(1, 1, 1)));
-    });
-    inst.castShadow = true; inst.customDepthMaterial = deckDepthMaterial(); inst.frustumCulled = false; lens.frustumCulled = false;
-    group.add(inst, lens);
-    lens.userData.lamps = lamps;
-    group.userData.lens = lens;
-  }
   bridgeDetails(group, hs, cableY);
+  return { hangers, hangerIndex };
+}
+
+export function buildPL(tex, opts = {}) {
+  const group = new THREE.Group(); group.name = 'PL';
+  buildRoad(group,tex,opts);
+  const { hangers, hangerIndex } = buildSuspension(group,tex);
+  const lamps = pierreLaporteLamps(group,opts);
+  plSigns(group);
   group.userData.hangers = hangers; group.userData.hangerIndex = hangerIndex; group.userData.lamps = lamps;
   return group;
 }
@@ -265,7 +295,6 @@ export function buildPL(tex, opts = {}) {
 export function buildRoad(group,tex,opts,qb=false) {
   const cols = qb ? [.05, ...COLS_E.slice(1,-1), 13.74] : COLS;
   const height = qb ? () => 48 : deckBaseY;
-  const dU = m => patchDeckMaterial(m,{qb});
   // ---------- road deck panels ----------
   {
     const P = [], N = [], UV = [], PAN = [], idx = [];
@@ -305,7 +334,7 @@ export function buildRoad(group,tex,opts,qb=false) {
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vDeck = vec2(dS, dT); vLoc = transformed; vTop = normal.y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
         varying vec2 vDeck; varying vec3 vLoc; varying float vTop; varying float vGapK; uniform vec3 uCamL; uniform float uLampFail; uniform vec4 uGapRect[8]; uniform float uGapOpen[8]; uniform float uFatigue[8];
-        float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+        ${lampLookup()}
         float h21(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
         float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -332,19 +361,23 @@ export function buildRoad(group,tex,opts,qb=false) {
         float lane = mod(at - .9 + .08*sin(s*.21)+.16*(patches-.5), 3.65);
         float path = abs(abs(lane - 1.825) - .86);
         float track = 1. - smoothstep(.07, .46, path + .32*(brine-.5) + .12*(grit-.5));
-        float salt = brine*brine * (1. - track*.94) * (.25 + .8*grit) * smoothstep(.16,.62,patches);
+        // Damp curves left by different sets of wheels. A dry salt lip
+        // outlines the wet tracks, while remelted snow collects at the curb.
+        float rim = 1. - smoothstep(.03,.2,abs(path - .33 + .17*(brine-.5)));
+        float salt = brine*brine * (1. - track*.94) * (.31 + .83*grit + .53*rim) * smoothstep(.12,.6,patches);
         float curb = min(13.2-at, at-.6);
-        float fringe = curb + .38*(patches-.5) + .26*(spray-.5) + .2*(grit-.5);
-        float slush = (1.-smoothstep(.06,1.13,fringe)) * (.1 + 1.15*brine*brine);
-        float bank = 1.-smoothstep(.05,.33,fringe);
-        // Moist wheel tracks darken the stone and narrow the reflection.
-        float gWet = clamp(.33 + .36*track + .5*(.5-patches) + .16*(.5-spray)
-                         + .17*(.5-grit) - .5*slush - bank, 0., 1.);
-        vec3 col = asph * (.56-.25*gWet) * vec3(.95,.97,1.);
-        col += vec3(.102,.1,.095)*salt;
-        col = mix(col, snow*vec3(.71,.63,.55)*(.5+grit), min(slush,1.));
-        col = mix(col, snow*vec3(1.07,1.1,1.17)*(.65+.6*brine), bank);
-        col *= .48+.52*smoothstep(.0,.55,curb);
+        float fringe = curb + .58*(patches-.5) + .38*(spray-.5) + .34*(grit-.5);
+        float runout = at<6. ? .51 : 1.38;
+        float slush = (1. - smoothstep(.055,runout,fringe)) * (.21 + 1.47*brine*brine);
+        float bank = 1. - smoothstep(.05,runout*.47,fringe);
+        float pool = smoothstep(.43,.74,1. - patches + .24*(.5-spray) + .23*(.5-grit));
+        float gWet = clamp(.19 + .44*track + .24*(.5-spray) + .22*(.5-grit)
+                         + pool*(.40+.065*track) - .26*slush - bank, 0., 1.);
+        vec3 col = asph * (.61-.36*gWet) * vec3(.94,.97,1.);
+        col += vec3(.142,.14,.134)*salt;
+        col = mix(col, snow*vec3(.68,.64,.6)*(.48+grit), min(slush,1.));
+        col = mix(col, snow*vec3(1.07,1.1,1.17)*(.53+.67*brine), bank);
+        col *= .21+.79*smoothstep(runout*.34,runout*.68,curb);
         // markings: yellow left edge, white dashes, white right edge
         float wear = (.52 + .38*spray) * smoothstep(.04,.54,grit + .14*patches);
         float spacing = ${qb ? '9.' : '12.'};
@@ -387,46 +420,56 @@ export function buildRoad(group,tex,opts,qb=false) {
           col *= .055 + .945 * smoothstep(.032,.135,edgeCrack);
           col += vec3(.07,.06,.05)*(1.-smoothstep(.13,.19,edgeCrack))*smoothstep(.08,.14,edgeCrack);
         }
-        float fracture = split - .22*vn(metres*8.5) - .46*vn(metres*2.3);
-        col = mix(.12*vec3(.85,.76,.63)*(.3+roadRough),col,smoothstep(.0,.17,fracture));
-        col *= .21+.79*smoothstep(.02,.18,abs(fracture));
-        float tornEdge = (1.-smoothstep(.08,.42,abs(fracture))) * (.35 + .65*roadRough);
-        col *= mix(.16+.84*smoothstep(.01,.29,split),.72, vGapK);
-        vec3 aggregate = vec3(.21,.175,.13) * (.21 + .9*roadRough + .45*vn(metres*24.));
-        col = mix(col,aggregate,tornEdge*.76);
-        if (vGapK > .0 && abs(vNormal.y) < .91) col = mix(col,aggregate,.53*vGapK);
+        // Distress both sides of the tear. Keep the paint and the wheel
+        // tracks on the pieces peeling away from the intact surface.
+        if (split < 0.) {
+          float row = abs(mod(s+2.,4.)-2.);
+          col *= 1.-.78*(1.-smoothstep(.016,.125,row+.085*(grit-.5)))*smoothstep(0.,.23,vGapK);
+        }
+        split = abs(split);
+        if (split < 1.15) {
+          float fracture = split - .22*vn(metres*8.5) - .46*vn(metres*2.3);
+          col = mix(.11*vec3(.85,.76,.63)*(.3+roadRough),col,smoothstep(.0,.17,fracture));
+          col *= .21+.79*smoothstep(.02,.18,abs(fracture));
+          float tornEdge = (1.-smoothstep(.08,.42,abs(fracture))) * (.35 + .65*roadRough);
+          col *= .16+.84*smoothstep(.01,.29,split);
+          vec3 aggregate = vec3(.21,.175,.13) * (.21 + .9*roadRough + .45*vn(metres*24.));
+          float lip = 1.-smoothstep(.17,.69,split);
+          col = mix(col,aggregate,tornEdge*.77);
+          col *= 1. - lip*.52;
+          col += vec3(.13,.122,.1)*tornEdge*smoothstep(.57,.77,grit);
+          gWet *= 1.-lip;
+        }
+        col *= 1.-.32*vGapK;
+        gWet *= 1.-vGapK;
 
         if(vTop<.5) {
-          col = vec3(.061,.055,.047)*(.36+roadRough+patches*.21);
+          col = vec3(.023,.022,.024)*(.32+roadRough+patches*.51);
           gWet = .01;
         }
         diffuseColor.rgb = col;
         `)
         .replace('#include <roughnessmap_fragment>', /* glsl */ `
-        float roughnessFactor = mix(.84, .31, gWet) * (.61 + .5*roadRough);
+        float roughnessFactor = mix(.88, .245, gWet) * (.61 + .5*roadRough);
         roughnessFactor = mix(roughnessFactor, 0.37, j);
         `)
         .replace('#include <normal_fragment_maps>', /* glsl */ `
-        { vec3 mapN = texture2D(normalMap, duv).xyz * 2.0 - 1.0; mapN.xy *= normalScale * (1.0 - gWet * 0.46);
+        { vec3 mapN = texture2D(normalMap, duv).xyz * 2.0 - 1.0; mapN.xy *= normalScale * (1.0 - gWet * 0.62);
           normal = normalize(tbn * mapN); }
         `)
         .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
         if(vTop>.5) { // street lamps along both parapets: analytic point lights in the bridge frame
           vec3 V = normalize(uCamL - vLoc); vec3 Nn = vec3(0.0, 1.0, 0.0);
-          float k0 = floor((s - ${LAMP_S0.toFixed(1)}) / ${LAMP_STEP.toFixed(1)});
           float rgh = max(roughnessFactor, 0.08); float a2 = rgh * rgh * rgh * rgh;
-          for (int k = -1; k <= 2; k++) for (int side = -1; side <= 1; side += 2) {
-            float idx = k0 + float(k);
-            float ls = ${LAMP_S0.toFixed(1)} + idx * ${LAMP_STEP.toFixed(1)};
-            float lid = idx * 2.0 + (side > 0 ? 1.0 : 0.0);
-            float on = step(uLampFail, h1(lid)) ;
-            if (abs(ls) > ${(PL.anch + 300).toFixed(1)}) on = 0.0;
-            vec3 lp = vec3(float(side) * 11.6, vLoc.y + 10.3, -ls);
-            vec3 Lv = lp - vLoc; float d2 = dot(Lv, Lv); vec3 L = Lv * inversesqrt(d2);
+          for (int k = -1; k <= 1; k++) for (int side = -1; side <= 1; side += 2) {
+            vec4 lamp=bridgeLamp(s,float(side),float(k),${qb},uLampFail);
+            if(lamp.w==0. || abs(s-lamp.z)>lamp.y*2.68) continue;
+            vec3 Lv=vec3(lamp.x-vDeck.y+${qb ? (-QB_ROAD.offset).toFixed(1) : '0.'}, lamp.y, s-lamp.z);
+            float d2 = dot(Lv, Lv); vec3 L = Lv * inversesqrt(d2);
             vec3 Hh = normalize(L + V); float nl = max(L.y, 0.0); float nh = max(dot(Nn, Hh), 0.0);
             float D = a2 / (3.14159 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
             float F = 0.04 + 0.96 * pow(1.0 - max(dot(V, Hh), 0.0), 5.0);
-            vec3 Lc = vec3(1.0, 0.74, 0.46) * 83.0 * on / (d2 + 1.0);
+            vec3 Lc = vec3(1.0, 0.74, 0.46) * 83.0 / (d2 + 1.0);
             float cone = smoothstep(0.35, 0.75, L.y);
             reflectedLight.directDiffuse += Lc * cone * nl * diffuseColor.rgb / 3.14159;
             reflectedLight.directSpecular += Lc * cone * nl * D * F * 0.25 * (0.4 + gWet);
@@ -442,91 +485,12 @@ export function buildRoad(group,tex,opts,qb=false) {
       }
     };
     roadExtra.key = 'road';
-    const road = patchDeckMaterial(m, { panel: true, qb, road: { ...opts, snow:tex.snow_02_diff, lampStart: LAMP_S0, lampStep: LAMP_STEP } }, roadExtra);
+    const road = patchDeckMaterial(m, { panel: true, qb, road: { ...opts, snow:tex.snow_02_diff } }, roadExtra);
     const mesh = new THREE.Mesh(g, road); mesh.receiveShadow = true; mesh.castShadow = true;
     mesh.customDepthMaterial = deckDepthMaterial({ panel: true, qb });
     mesh.frustumCulled = false;
     group.add(mesh);
   }
-  // ---------- barriers (median Jersey + outer parapet), following the deck ----------
-  {
-    const open = (side,s) => rampMouths(qb,side).some(([lo,hi])=>s>lo && s<hi);
-    const geos = [];
-    const SEG = 8;
-    const jersey = [[-0.6, 0], [-0.42, 0.08], [-0.28, 0.33], [-0.12, 0.81], [0.12, 0.81], [0.28, 0.33], [0.42, 0.08], [0.6, 0]];
-    const parapet = [[-.3, 0], [-.3, .22], [-.3, .82], [-.26, .86], [.14, .86], [.18, .82], [.18, 0]];
-    const sweep = (prof, t0, mirror) => {
-      // Separate the faces to keep the crown and the chamfers crisp. Unwrap
-      // across the profile so the concrete follows the grade of the roadway.
-      const strip = [];
-      let arc = 0;
-      for (let i = 1; i < prof.length; i++) {
-        const [x, y] = prof[i-1], [x1, y1] = prof[i];
-        strip.push([x, y, arc]);
-        arc += Math.hypot(x1-x, y1-y);
-        strip.push([x1, y1, arc]);
-      }
-      const P = [], UV = [], color = [], idx = []; let rows = 0;
-      for (let s = S_MIN; s <= S_MAX; s += SEG) {
-        const y = height(s);
-        const pour = 1 + .065*Math.sin(s*.27 + t0) + .045*Math.sin(s*.073);
-        for (const [px, py, v] of strip) {
-          P.push(t0 + (mirror ? -px : px), y + py, -s);
-          UV.push(s*.32, .24 + v*.32);
-          // Damp wheel spray at the foot, salt drying on the upper lip.
-          const shade = pour * (.33 + .64*THREE.MathUtils.smoothstep(py, 0, .36)
-            + .18*THREE.MathUtils.smoothstep(py, .77, .86));
-          color.push(shade, shade, shade);
-        }
-        rows++;
-      }
-      const n = strip.length;
-      for (let r = 0; r < rows - 1; r++) {
-        if (Math.abs(t0)>1 && open(Math.sign(t0),S_MIN+(r+.5)*SEG)) continue;
-        for (let i = 0; i < n; i += 2) {
-          const a = r * n + i, b = a + 1, c = a + n, d = c + 1;
-          if (mirror) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
-        }
-      }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(idx);
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
-      g.computeVertexNormals(); return g;
-    };
-    if (qb) geos.push(sweep(parapet,.3,true),sweep(parapet,13.5,false));
-    else geos.push(sweep(jersey, 0, false), sweep(parapet, 13.5, false), sweep(parapet, -13.5, true));
-    const g = mergeGeometries(geos);
-    const m = dU(new THREE.MeshStandardMaterial({
-      map: tex.concrete_wall_008_diff, normalMap: tex.concrete_wall_008_nor,
-      color: 0xb0bac6, vertexColors: true, roughness: .92, roughnessMap: tex.concrete_wall_008_rough,
-    }));
-    const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.castShadow = true; mesh.customDepthMaterial = deckDepthMaterial({qb}); mesh.frustumCulled = false;
-    group.add(mesh);
-    // steel rail on top of the parapets
-    const railM = dU(new THREE.MeshStandardMaterial({ color: 0x93999d, roughness: .47, metalness: .74 }));
-    const nPost = Math.ceil((S_MAX - S_MIN) / 2.5);
-    const posts = new THREE.InstancedMesh(box(1, 1, 1), railM, nPost * 2 + 4 * 2);
-    let i = 0;
-    for (let s = S_MIN; s < S_MAX; s += 2.5) for (const side of [-1, 1]) {
-      if (open(side,s)) continue;
-      const y = height(s); const m4 = new THREE.Matrix4().compose(new THREE.Vector3((qb && side<0 ? .33 : side*13.45), y + 1.15, -s), new THREE.Quaternion(), new THREE.Vector3(0.08, 0.6, 0.08)); posts.setMatrixAt(i++, m4);
-    }
-    const v = (t, y, s) => new THREE.Vector3(t, y, -s);
-    posts.count = i; posts.receiveShadow = true;
-    posts.castShadow = true; posts.customDepthMaterial = deckDepthMaterial({qb}); posts.frustumCulled = false;
-    group.add(posts);
-    const rails = [];
-    for (const side of [-1, 1]) for (const yo of [1.42, 1.08]) {
-      const point = s => v(qb && side<0 ? .33 : side*13.45, height(s) + yo, s);
-      let start = S_MIN;
-      for (const [end,next] of [...rampMouths(qb,side),[S_MAX,S_MAX]]) {
-        const pts = [];
-        for (let s = start; s < end; s += 10) pts.push(point(s));
-        pts.push(point(end));
-        rails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.ceil((end-start)/8), 0.06, 5, false));
-        start = next;
-      }
-    }
-    const rm = new THREE.Mesh(mergeGeometries(rails), railM); rm.receiveShadow = true; rm.customDepthMaterial = deckDepthMaterial({qb}); rm.frustumCulled = false; group.add(rm);
-  }
+  plowedShoulders(group, tex, height, qb, S_MIN, S_MAX);
+  roadBarriers(group,tex,qb,S_MIN,S_MAX);
 }

@@ -46,6 +46,7 @@ async function openGame(mobile = false) {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   await page.addInitScript(meterAudio);
+  if (mobile) await page.addInitScript(() => localStorage.setItem('ponts.station', 'off'));
   await load(page, mobile ? '&bridge=qb&touch=1&lang=en' : '');
   return page;
 }
@@ -93,8 +94,12 @@ try {
   const page = await openGame();
   const key = page.keyboard;
   await shot(page, 'title');
-  await page.click('#b-intro');
+  assert.equal(await page.isVisible('#b-intro'), false);
+  await page.click('#b-play');
   assert.equal((await playing(page, 'info')).phase, 'intro');
+  await key.down('KeyQ');
+  assert.equal(await page.evaluate(() => GAME.radio.open), false, 'Vigie stays tuned during the first intro');
+  await key.up('KeyQ');
   await key.press('Escape');
   await page.locator('#radio-subs').check();
   await shot(page, 'pause');
@@ -103,8 +108,10 @@ try {
   await page.waitForFunction(() => GAME.S.phase === 'quake');
   assert.equal((await playing(page, 'info')).phase, 'quake');
   await page.waitForSelector('#radio-subtitle:text("Ça brasse")');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ponts.introSeen')), null);
   await shot(page, 'quake');
   await page.waitForFunction(() => GAME.S.phase === 'control', null, { timeout: 60000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('ponts.introSeen')), '1');
   const info = await playing(page, 'info');
   assert(info.position >= T_HANDOFF - 0.35);
   const streams = new Set([info.source]);
@@ -167,7 +174,9 @@ try {
   assert.equal((await playing(page, 'talk')).phase, 'control');
   await load(page);
   await page.click('#b-play');
-  assert.equal((await playing(page, 'talk')).volume, level, 'station and volume survive reload');
+  const direct = await playing(page, 'talk');
+  assert.equal(direct.phase, 'control');
+  assert.equal(direct.volume, level, 'station and volume survive reload');
   await page.waitForSelector('#radio-subtitle:text("bureau")');
   await page.click('#b-lang2');
   await page.waitForSelector('#radio-subtitle:text("office")');
@@ -177,18 +186,25 @@ try {
   await key.press('Escape');
   await page.click('#b-home');
   assert(await page.evaluate(() => !GAME.started && tuner.paused), 'home stops playback');
+  await page.click('#b-intro');
+  assert.equal((await playing(page, 'talk')).phase, 'intro', 'replay keeps the chosen station');
   await page.close();
 
   const phone = await openGame(true);
   await shot(phone, 'phone-title');
   await phone.tap('#b-play');
-  assert.equal((await playing(phone, 'info')).phase, 'control');
+  assert.equal((await playing(phone, 'info')).phase, 'intro');
+  await phone.waitForSelector('#radio-subtitle:not(:empty)');
   await phone.tap('#b-pause');
-  await phone.tap('#radio-subs');
+  await phone.locator('#radio-subs').check();
   await shot(phone, 'phone-pause');
   await phone.tap('#b-resume');
   await phone.waitForSelector('#radio-subtitle:not(:empty)');
   await shot(phone, 'phone');
+  await phone.evaluate(t => GAME.skipTo(t), T_HANDOFF - .2);
+  await phone.waitForFunction(() => GAME.S.phase === 'control');
+  assert.equal(await phone.evaluate(() => localStorage.getItem('ponts.station')), 'off',
+    'the first broadcast does not overwrite an existing radio preference');
   await phone.tap('#b-radio');
   await phone.waitForSelector('#radio-wheel[open]');
   await shot(phone, 'portrait');
@@ -208,6 +224,7 @@ try {
   const full = await browser.newPage({ viewport: { width: 960, height: 540 } });
   full.on('pageerror', e => errors.push(e.message));
   await full.addInitScript(meterAudio);
+  await full.addInitScript(() => localStorage.setItem('ponts.introSeen', '1'));
   await full.route('**/assets/radio/*.mp3', route => route.fulfill({
     status: 200, contentType: 'audio/mpeg',
     path: (process.argv[2] || 'dist') + new URL(route.request().url()).pathname,

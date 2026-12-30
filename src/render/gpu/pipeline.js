@@ -1,3 +1,4 @@
+import { temporalColor } from './temporal.js';
 import { RenderPipeline } from 'three/webgpu';
 import { pass, renderOutput, screenCoordinate, uniform, uv, vec3, vec4, wgslFn } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -23,7 +24,7 @@ fn bridgeGrain(color: vec3f, pixel: vec2f, time: f32, amount: f32) -> vec4f {
   return vec4f(color + n * amount * (vec3f(1.) - color * .6), 1.);
 }`);
 
-export function createPipeline(renderer, scene, camera, quality) {
+export function createPipeline(renderer, scene, camera, quality, pair) {
   const g = { uShake:uniform(0), uFlash:uniform(0), uTime:uniform(0), uRed:uniform(0), uAspect:uniform(1), uExposure:uniform(1) };
   const film = { uTime:uniform(0), uAmt:uniform(.012) };
   const samples = renderer.backend.compatibilityMode ? 0 : quality.msaa;
@@ -32,8 +33,9 @@ export function createPipeline(renderer, scene, camera, quality) {
   const d = uv().sub(.5);
   const offset = d.mul(g.uShake.mul(.00045));
   const split = vec3(image.sample(uv().sub(offset)).r, image.g, image.sample(uv().add(offset)).b);
+  const stable = pair ? temporalColor(scenePass,split,pair) : split;
   // UnrealBloomPass multiplies its strength by three for legacy compatibility.
-  const hdr = quality.bloom ? split.add(bloom(image, .145 * 3, .5, 1.55).rgb) : split;
+  const hdr = quality.bloom ? stable.add(bloom(image, .145 * 3, .5, 1.55).rgb) : stable;
   const linear = grade(hdr, d, g.uAspect, g.uExposure, g.uRed, g.uFlash);
   const output = renderOutput(vec4(linear, 1), renderer.toneMapping, renderer.outputColorSpace);
   const composer = new RenderPipeline(renderer, grain(output.rgb, screenCoordinate, film.uTime, film.uAmt));

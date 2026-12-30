@@ -1,10 +1,12 @@
+import { preference, remember } from './preferences.js';
+
 // UI state only. The simulation, input reset and audio clock belong to main.
 export function createMenu({ route, select, pause, resume, retry, home, sound, lang, changeIndicators }) {
   const el = id => document.getElementById(id);
   const dialog = el('pause');
   const deck = el('opt-deck');
   const key = 'ponts.indicators';
-  deck.checked = localStorage.getItem(key) === 'on';
+  deck.checked = preference(key) === 'on';
 
   function setRoute(value) {
     document.documentElement.dataset.route = value;
@@ -21,7 +23,7 @@ export function createMenu({ route, select, pause, resume, retry, home, sound, l
     };
   }
   deck.onchange = () => {
-    localStorage.setItem(key, deck.checked ? 'on' : 'off');
+    remember(key, deck.checked ? 'on' : 'off');
     changeIndicators(deck.checked);
   };
   el('b-pause').onclick = pause;

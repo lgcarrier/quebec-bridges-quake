@@ -60,24 +60,30 @@ fn quebecDrift(p: vec3f, time: f32, quake: f32, height: f32) -> vec3f {
 
 // xyz is the displacement, w identifies the torn face in the asphalt shader.
 const slabCut = wgslFn(`
-fn slabCut(p: vec3f, panel: vec2f, g: vec4f, elapsed: f32) -> vec4f {
+fn slabCut(p: vec3f, panel: vec2f, g: vec4f, elapsed: f32, height: f32) -> vec4f {
   if (elapsed < 0.0 || panel.x <= g.x || panel.x >= g.y || panel.y <= g.z || panel.y >= g.w) {
     return vec4f(0.0);
   }
-  let seed = fract(sin(panel.x * 3.13 + g.z) * 471.7);
-  let age = max(0.0, elapsed - 0.055 * (panel.x - g.x) - 0.085 * seed);
-  let angle = min(1.65, age*age*(1.2 + seed));
+  let seed = fract(sin(panel.x * 3.13 + panel.y * 7.21) * 471.7);
+  let across = (panel.y-g.z)/(g.w-g.z);
+  let age = max(0.0,elapsed - .055*(panel.x-g.x) - .16*across - .1*seed);
+  let lift = sin(min(1.,age*2.4)*3.14159);
+  let ft = max(0.,age - .49 - .19*seed);
+  let roll = (seed-.5)*min(3.8,ft*2.6);
+  let side = p.x-panel.y;
+  let angle = min(1.4,age*age*(1.3+1.2*seed)) + ft*(.48+.61*seed);
   let r = panel.x + 2.0 + p.z;
-  let ft = max(0.0, age - 0.58);
-  var d = vec3f(ft * (seed - 0.5) * 1.7,
-    (0.08 + seed*0.14) * sin(min(1.0, age*3.1)*3.14159) - r*sin(angle) - 4.9*ft*ft,
-    r*(cos(angle) - 1.0) + ft*(0.8 + seed));
+  var d = vec3f(side*(cos(roll)-1.) + ft*(seed-.5)*2.4,
+    (.19+seed*.31)*lift - r*sin(angle) + side*sin(roll)*cos(angle) - 4.9*ft*ft,
+    r*(cos(angle)-1.) + side*sin(roll)*sin(angle) + ft*(.1+seed));
+  // Rotate mounted hardware with the slab around its hinge.
+  d += height*vec3f(-sin(roll),cos(roll)*cos(angle)-1.,cos(roll)*sin(angle));
   if (age > 5.0) { d = vec3f(0.0, -500.0, 0.0) - p; }
   return vec4f(d, clamp(elapsed, 0.0, 1.0));
 }`);
 
 const slabWave = wgslFn(`
-fn slabWave(p: vec3f, panel: vec2f, rear: vec4f, d: vec4f) -> vec4f {
+fn slabWave(p: vec3f, panel: vec2f, rear: vec4f, d: vec4f, height: f32) -> vec4f {
   if (panel.x < rear.y || panel.x >= rear.z || d.w > 0.0) { return d; }
   let time = (rear.x - panel.x) / rear.w;
   let seed = fract(sin(panel.x*6.18 + panel.y*3.1) * 751.2);
@@ -90,6 +96,7 @@ fn slabWave(p: vec3f, panel: vec2f, rear: vec4f, d: vec4f) -> vec4f {
     0.36 * sin(9.0*time + seed) * smoothstep(-0.66, 0.0, time) * exp(-age*2.0) -
       r * sin(angle) - 4.905*age*age,
     r*(cos(angle) - 1.0) + age*(3.2 + seed*2.4));
+  delta += height*vec3f(0.,cos(angle)-1.,sin(angle));
   if (age > 4.3) { delta.y = -500.0; }
   return vec4f(delta, max(d.w, smoothstep(-0.3, 0.07, time)));
 }`);
@@ -120,14 +127,18 @@ export function deckMaterial(source, opts, uniforms) {
     const panel = opts.panel && attribute('aPanel', 'vec2');
     let drift = opts.qb ? quebec(p, u.time, u.quake.mul(.38), 48)
       : laporte(p, u.time, u.quake, panel ? panel.x : p.z.negate(), u.step);
-    if (opts.cable) drift = drift.mul(p.y.sub(50).div(90).oneMinus().clamp().mul(.8));
-    if (opts.hanger) drift = drift.mul(p.y.sub(55).div(120).oneMinus().clamp(.6, 1));
+    if (opts.cable) {
+      const saddle = towerDrift(p.y, p.z.sub(p.z.sign().mul(PL.tower)), u);
+      const free = smoothstep(PL.anch - 12, PL.anch - 3, p.z.abs()).oneMinus();
+      drift = mix(drift, saddle, smoothstep(61, 127, p.y)).mul(free);
+    }
     if (panel) {
+      const height=opts.upright ? attribute('aHeight','float') : float(0);
       const displacement = vec4(drift, 0).toVar();
       Loop(uniforms.uGapRect.value.length, ({ i }) => {
-        displacement.addAssign(slabCut(p, panel, u.cuts.element(i), u.open.element(i)));
+        displacement.addAssign(slabCut(p, panel, u.cuts.element(i), u.open.element(i), height));
       });
-      const wave = slabWave(p, panel, u.rear, displacement).toVar();
+      const wave = slabWave(p, panel, u.rear, displacement, height).toVar();
       if (gap) gap.assign(wave.w);
       return p.add(wave.xyz);
     }
@@ -142,9 +153,12 @@ export function deckMaterial(source, opts, uniforms) {
       drift = drift.add(floorBreak(p, center, u.rear, age));
     }
     if (opts.edge) {
-      const s = p.z.negate();
+      const tear = attribute('aTear','vec2');
+      const s = tear.y, cut = tear.x.toUint();
+      const dt = u.open.element(cut).sub(p.z.negate().sub(u.cuts.element(cut).x).mul(.055));
+      const lift = smoothstep(.02,.29,dt).oneMinus().mul(1.25);
       const gone = s.greaterThanEqual(u.rear.y).and(s.lessThan(u.rear.z.min(u.rear.x)));
-      drift = drift.sub(vec3(0, gone.select(500, 0), 0));
+      drift = drift.sub(vec3(0, lift.add(gone.select(500, 0)), 0));
     }
     return p.add(drift);
   })();
@@ -152,14 +166,18 @@ export function deckMaterial(source, opts, uniforms) {
   return mat;
 }
 
+function towerDrift(y, localZ, u) {
+  const height = y.div(127).clamp();
+  const x = u.time.mul(1.7).add(.7).sin().mul(.6);
+  const z = u.time.mul(1.31).add(localZ.mul(.01)).sin().mul(1.1);
+  return vec3(x, 0, z).mul(height.mul(height)).mul(u.quake);
+}
+
 export function towerMaterial(source, uniforms) {
   const mat = convert(source);
   const u = motion(uniforms);
-  const height = positionLocal.y.div(127).clamp();
-  const x = u.time.mul(1.7).add(.7).sin().mul(.6);
-  const z = u.time.mul(1.31).add(positionLocal.z.mul(.01)).sin().mul(1.1);
-  mat.positionNode = positionLocal.add(vec3(x, 0, z).mul(height.mul(height)).mul(u.quake));
-  const band = uv().y.mul(4).sub(10).div(5.75).add(.5).fract().sub(.5).abs();
+  mat.positionNode = positionLocal.add(towerDrift(positionLocal.y, positionLocal.z, u));
+  const band = positionGeometry.y.sub(10).div(5.75).add(.5).fract().sub(.5).abs();
   const splice = smoothstep(.008, .026, band).oneMinus();
   const runoff = smoothstep(.78, .91, texture(mat.roughnessMap, uv().mul(vec2(1.67, .47))).g);
   mat.colorNode = materialColor.rgb.mul(mix(vec3(1), vec3(.81,.72,.63), runoff)).mul(splice.mul(.33).oneMinus());

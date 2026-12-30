@@ -152,7 +152,7 @@ export function vehicleSpray(group) {
   };
 }
 
-export function trainEffects(group, consist, impacts) {
+export function trainEffects(group, consist, impacts, debris) {
   let seed = 1372039;
   const rnd = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
   const spread = val => val * (2 * rnd() - 1);
@@ -179,27 +179,78 @@ export function trainEffects(group, consist, impacts) {
       .92 + spread(.34), 2.08 + rnd(), -1.6 + spread(1.26), .18,
       3 + rnd() * 3.5, .61, 5 + rnd() * 5, 0, grey, grey * .92, grey * .83, .34]);
   }
-  for (const splash of impacts) {
-    const { time, t: x, s } = splash;
-    for (let r = 0; r < 3; r++) mist.push([x, .13, -s, time + r * .24,
-      .72, 0, .16, 0, 6 + r * .5, 6, 72 + r * 6, -1, .85, .88, .98, .51]);
-    // An opaque base of aerated water, topped by a curtain of fine fast spray.
-    for (let i = 0; i < 145; ++i) {
-      const a = rnd() * Math.PI * 2, v = rnd() * 7.1;
-      const h = 2.5 + rnd() * 9, shade = .41 + .44 * rnd();
-      mist.push([x + spread(2), .32, -s + spread(3), time + rnd() * .62,
-        Math.cos(a) * v, h, Math.sin(a) * v, 8.2, .9 + h * .17,
-        1.48 + rnd(), 3 + rnd() * 3.4, 0,
-        shade, shade * 1.07, shade * 1.24, .71]);
+
+  // Short, separate fans of spray for the stringers and slabs that precede
+  // the rolling stock. Wind and current run towards local +X.
+  for (const {x,z,time} of debris) {
+    mist.push([x,.08,z,time,1.35,0,0,0,2.1,1,16,-1,.75,.85,.92,.78]);
+    for(let i=0;i<24;i++) {
+      const a=rnd()*2*Math.PI,v=.34+2.4*rnd(),h=1.4+6.3*rnd(),k=.36+.64*rnd();
+      const jet=i>8;
+      mist.push([x+spread(.38),.14,z+spread(.53),time+spread(.08),
+        1.05+Math.cos(a)*v,h,Math.sin(a)*v,9.81,.12+2*h/9.81,
+        jet ? .069 : .28,jet ? .047 : .19,jet ? 4.8 : 3.4,k*.88,k,k*1.18,jet ? .91 : .64]);
     }
-    for (let i = 0; i < 250; ++i) {
-      const a = rnd() * Math.PI * 2, jet = rnd() > .32, v = 1 + rnd() * (jet ? 7 : 4);
-      const h = jet ? 7 + 15 * rnd() : 2 + 7 * rnd();
-      const shade = .48 + rnd() * .96, d = .77 + rnd() * 2.2;
-      mist.push([x + spread(1.8), .15, -s + spread(3), time + rnd() * .46,
-        Math.cos(a) * v, h, Math.sin(a) * v, jet ? 9.81 : 2.8, jet ? h * .224 : 3.8 + rnd() * 2.5,
-        jet ? rnd() * .28 : d, jet ? .12 : 9 + rnd() * 6, jet ? 3 + rnd() * 11 : 0,
-        shade, shade * 1.04, shade * 1.2, jet ? .97 : .28]);
+    mist.push([x,.28,z,time,1.35,.67,0,1.31,1.3,1.15,1.88,0,.46,.59,.73,.5]);
+  }
+  for (const {time,t:x,s,trail,engine} of impacts) {
+    const energy = engine ? 1.17 : .93;
+    // The first corner forces a fast skirt outwards before the rest of the
+    // vehicle enters. The skirt breaks into fine, short-lived droplets.
+    for (let i=0;i<(engine?315:175);i++) {
+      const a=i*2.399963, vx=Math.cos(a), vz=Math.sin(a);
+      const h=(4.3+12.8*rnd())*energy,v=(3.4+8.7*rnd())*energy;
+      const k=.32+.73*rnd();
+      mist.push([x+vx*1.36,.34,-s+vz*1.28,time+rnd()*.078,
+        .52+vx*v,h,1.47+vz*v,9.81,.49+.38*rnd(),.22+.34*rnd(),-.13,2.7+2.8*rnd(),
+        k*.84,k,k*1.13,.77]);
+    }
+    // A jet's droplets share an origin, direction and release time, then
+    // diverge in flight. More energy goes towards the sides of the consist.
+    for (let i=0;i<(engine?79:58);i++) {
+      const p=trail[Math.floor(rnd()*trail.length)], a=i*2.399963;
+      const vx=Math.cos(a),vz=Math.sin(a);
+      const v=(2.6+8*rnd())*energy, h=(5.2+13.8*rnd())*energy;
+      const start = p.time+rnd()*.05;
+      for (let j=0;j<18;j++) {
+        const thin = j>6;
+        const d=thin ? .039+.125*rnd() : .18+.33*rnd();
+        const shape=thin ? 2+3*rnd() : 2.2+3.4*rnd();
+        const speed=(.35+.75*rnd())*h;
+        const k=.26+.73*speed/h+.29*rnd();
+        mist.push([p.x+vx*1.25+spread(.43),.26,p.z+vz*1.36+spread(.55), start+rnd()*.09,
+          .86+vx*v+spread(.79),speed,1.04+vz*v*.82+spread(.88),9.81,
+          thin ? 2*speed/9.81+.08 : .7+.8*rnd(),d,thin ? -.007 : .08,shape,
+          k*.92,k*1.02,k*1.12,thin ? .97 : .77]);
+      }
+    }
+    // Heavy, cooler base at the waterline, followed by a more transparent
+    // wind-borne mist. Vary exposure by height, avoid a solid white cloud.
+    for (const p of trail) {
+      for (let i=0;i<8;i++) {
+        const a=i*2.399963+rnd(),v=1.6+5.2*rnd();
+        const h=(.9+rnd()*9.2)*energy;
+        const k=.22+.38*rnd()+.24*h/10;
+        mist.push([p.x+Math.cos(a)*1.25,.42,p.z+Math.sin(a)*1.63,p.time+rnd()*.23,
+          1.25+Math.cos(a)*v,h,Math.sin(a)*v,9.81,2*h/9.81+.17,
+          1.04+.95*rnd(),.68+1.95*rnd(),0,k*.88,k*1.01,k*1.14,.59]);
+      }
+      const k=.36+.57*rnd();
+      mist.push([p.x+spread(1.85),.65,p.z+spread(2.11),p.time+.18+rnd()*.42,
+        2.4+spread(1.5),2.1+2.65*rnd(),spread(1.53),1.6,3+rnd()*2,
+        .51,5.32+4.17*rnd(),0,k,k*1.03,k*1.12,.18]);
+    }
+    // Fine, longer-lived foam trails advect downstream after the jet falls.
+    for (let r=0;r<6;r++) {
+      const p=trail[Math.floor(rnd()*trail.length)];
+      mist.push([p.x,.12,p.z,p.time+rnd()*.38,1.35,0,0,0,
+        5.5+1.9*rnd(),2.2+2.6*rnd(),30+26*rnd(),-1,.76,.88,1,.31]);
+    }
+    for (let i=0;i<66;i++) {
+      const a=rnd()*2*Math.PI,v=2.1+4.2*rnd();
+      mist.push([x+spread(1.7),.18,-s+spread(2),time+.32+rnd()*1.04,
+        1.35+v*Math.cos(a),.15,.72*v*Math.sin(a),.12,1.9+rnd()*1.54,
+        .28+1.14*rnd(),1.76+1.43*rnd(),0,.49,.67,.78,.39]);
     }
   }
   const spray = emitter(group, mist, false), glow = emitter(group, sparks, true);

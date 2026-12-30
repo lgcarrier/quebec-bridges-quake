@@ -1,5 +1,7 @@
 // Renderer, HDR composer (MSAA -> bloom -> grade -> ACES output -> grain), quality tiers + adaptive resolution.
 import * as THREE from 'three';
+import { TemporalPair } from './temporal.js';
+import { TemporalGrade } from './temporalGrade.js';
 import { gpu } from './backend.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -23,6 +25,7 @@ const GradeShader = {
       float ca = uShake * 0.00045;
       vec3 c;
       c.r = texture2D(tDiffuse, vUv - d * ca).r; c.g = texture2D(tDiffuse, vUv).g; c.b = texture2D(tDiffuse, vUv + d * ca).b;
+      // temporal
       // Open the lower midtones without tinting the snow or lifting black.
       c = max(c * uExposure, vec3(0.));
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -66,9 +69,10 @@ export function configureRenderer(renderer) {
 }
 
 export class Post {
-  constructor(renderer, scene, camera, tier) {
+  constructor(renderer, scene, camera, tier, temporal = tier > 1) {
+    this.pair = temporal ? new TemporalPair() : null;
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.tier = tier; this.T = TIERS[tier];
-    if (gpu) Object.assign(this, gpu.createPipeline(renderer, scene, camera, this.T));
+    if (gpu) Object.assign(this, gpu.createPipeline(renderer, scene, camera, this.T, this.pair));
     else this.setupWebGL(renderer, scene, camera);
     this.scale = 1; this.frameTimes = []; this.lastAdapt = 0;
     this.resize();
@@ -81,11 +85,19 @@ export class Post {
     this.composer.addPass(this.render);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.145, 0.5, 1.55);
     if (this.T.bloom) this.composer.addPass(this.bloom);
-    this.grade = new ShaderPass(GradeShader); this.composer.addPass(this.grade);
+    this.grade = this.pair ? new TemporalGrade(GradeShader, this.pair, camera, !renderer.capabilities.reversedDepthBuffer) : new ShaderPass(GradeShader);
+    this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
     this.grain = new ShaderPass(GrainShader); this.composer.addPass(this.grain);
   }
+  draw(key, seconds) {
+    if (!this.pair) return this.composer.render();
+    this.pair.begin(this.camera, key, seconds, this.pixel);
+    try { this.composer.render(); }
+    finally { this.camera.updateProjectionMatrix(); }
+  }
   resize() {
+    this.pair?.reset();
     const w = window.innerWidth, h = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, this.T.dpr) * this.scale;
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false);

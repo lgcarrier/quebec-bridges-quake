@@ -9,6 +9,29 @@ const MAX_CLOUDS = 360, MAX_STONES = 600;
 const clamp = x => Math.max(0, Math.min(1, x));
 const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
+// Wind carries the fine fraction towards +t. The response is a function
+// of position and event time, so a seek sees the same plume as a live run.
+const crosswind = 1.05;
+export function windshieldDust(S) {
+  const { car, time } = S;
+  let peak = 0;
+  for (const g of S.gaps) {
+    if (g.open < 0 || car.s < g.s0 - 8 || car.s > g.s1 + 6) continue;
+    const age = time - g.open;
+    const x = car.t - crosswind * age;
+    const side = Math.max(g.t0 - x, x - g.t1, 0);
+    const near = smooth((car.s - g.s0 + 8) / 7) * smooth((g.s1 + 6 - car.s) / 7);
+    const dust = near * smooth(1 - side / 5) * smooth(age * 3) * smooth(1 - age / 6);
+    if (g.spall == null) { peak = Math.max(peak, dust); continue; }
+    const t = time - g.spall;
+    const lip = g.t1 + g.t0 > 13.8 ? g.t0 : g.t1;
+    const spray = smooth(1 - Math.abs(car.s - g.s0 + 5) / 12) *
+      smooth(1 - Math.abs(car.t - lip - t * crosswind) / 7);
+    peak = Math.max(peak, dust, spray * smooth(t * 4) * smooth((2.6 - t) / 1.7));
+  }
+  return peak;
+}
+
 let sheet;
 function turbulence() {
   if (sheet) return sheet;
@@ -54,6 +77,7 @@ function plumeMesh(parent) {
     vertexShader: /* glsl */ `
       attribute vec4 origin, phase;
       varying vec2 q;
+      varying float clearance;
       varying vec4 mixParams;
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -61,28 +85,36 @@ function plumeMesh(parent) {
         vec4 mv=modelViewMatrix*vec4(origin.xyz,1.);
         q=position.xy;
         float c=cos(phase.y),s=sin(phase.y);
-        mv.xy+=mat2(c,s,-s,c)*q*origin.w;
+        vec2 shift=mat2(c,s,-s,c)*q*origin.w;
+        mv.xy+=shift;
+        clearance=origin.y+dot(shift,modelViewMatrix[1].xy)+min(phase.w,0.);
         gl_Position=projectionMatrix*mv;
         // Soft clearance from the eye so a cloud never blanks the view.
-        float mask=smoothstep(.8,4.,-mv.z);
-        float lit=.47+.4*dot(mat2(c,s,-s,c)*q,vec2(-1.,1.));
-        mixParams=vec4(phase.x*mask,phase.z,phase.w,lit);
+        float mask=smoothstep(1.4,5.+origin.w*.54,-mv.z);
+        float lit=.46+.71*dot(mat2(c,s,-s,c)*q,vec2(-1.,.6));
+        mixParams=vec4(phase.x*mask,phase.z,max(phase.w,0.),lit);
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D noiseTile;
       varying vec2 q;
+      varying float clearance;
       varying vec4 mixParams;
       #include <logdepthbuf_pars_fragment>
       void main() {
         #include <logdepthbuf_fragment>
         float dist=dot(q,q);
         vec2 curl=texture2D(noiseTile,q+.5).gb-.5;
-        float scale=.87+.12*sin(mixParams.y*1.6);
-        float field=texture2D(noiseTile,.5+q*scale+curl*.16).r;
-        float density=smoothstep(.15,.84,field+.23-3.1*dist)*(1.-smoothstep(.14,.25,dist));
-        float light=clamp(mixParams.w+field*.81-.32,0.,1.);
-        vec3 dust=mix(vec3(.073,.067,.066),vec3(.58,.435,.31),light);
+        float scale=.81+.11*sin(mixParams.y*1.3);
+        vec2 uv=.5+q*scale+curl*.26;
+        float field=texture2D(noiseTile,uv).r;
+        // The noise tile supplies both density and a short, oriented
+        // extinction sample. Darken the lee of lobes, leave thin rims lit.
+        float shadow=texture2D(noiseTile,uv+vec2(-.052,.029)).r;
+        float density=smoothstep(.21,.92,field+.24-2.8*dist)*(1.-smoothstep(.14,.25,dist));
+        float light=clamp(mixParams.w+.91*(field-shadow)+.26*dist,0.,1.);
+        vec3 dust=mix(vec3(.052,.055,.062),vec3(.84,.62,.43),light*light);
+        density*=smoothstep(0.,.73,abs(clearance));
         vec3 mist=mix(vec3(.27,.34,.43),vec3(1.64,1.37,1.2),light);
         gl_FragColor=vec4(mix(dust,mist,mixParams.z),density*mixParams.x);
       }`,
@@ -124,13 +156,15 @@ export class DeckBurst {
     this.rocks = rubbleMesh(parent);
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.angles = new THREE.Euler();
     this.p = new THREE.Vector3(); this.sz = new THREE.Vector3();
-    this.d = {};
+    this.d = {}; this.currentDeck = {};
   }
   fog(s,t,y,d,alpha,angle,age,water = 0) {
     if (this.cloud.instanceCount >= MAX_CLOUDS || alpha < .006) return;
     const i = this.cloud.instanceCount++;
     this.cloud.attributes.origin.setXYZW(i, t, y, -s, d);
-    this.cloud.attributes.phase.setXYZW(i, alpha, angle, age, water);
+    // Negative values encode the deck height for the soft intersection.
+    // Spray above water uses the river level (0 m) and positive mist tint.
+    this.cloud.attributes.phase.setXYZW(i, alpha, angle, age, water || -this.sourceHeight);
   }
   rock(s,t,y,rx,ry,rz,r) {
     if (this.rocks.count >= MAX_STONES || y < -.5) return;
@@ -147,25 +181,30 @@ export class DeckBurst {
     const q = quakeIntensity(born, this.limitAt);
     const d = roadDisp(this.route,sMid,tMid,born,q,this.d);
     const y0 = roadHeight(this.route, sMid) + d.dy;
+    // The burst keeps its launch height. The soft intersection follows
+    // the deck as it continues moving beneath the airborne plume.
+    this.sourceHeight = roadHeight(this.route,sMid) +
+      roadDisp(this.route,sMid,tMid,this.time,this.intensity,this.currentDeck).dy;
     const size = corner ? .48 : 1;
-    const drift = corner ? -.9 : .48;
+    const drift = corner ? -3.4 : .48;
     const count = corner ? 12 : rear ? 26 : 46;
-    const lifetime = corner ? 2.2 : rear ? 4.45 : 7.25;
+    const lifetime = corner ? 2.25 : rear ? 4.45 : 6.15;
     for (let i = 0; i < count; i++) {
       const along = rnd(), across = rnd();
       const a = age - along * (rear ? 1.1 : length * .055) - rnd() * .31;
       const life = lifetime * (.62 + rnd() * .5);
       const start = rnd() * 6.28, spin = rnd() * 1.55 - .775;
       const spread = rnd() * 2.31 + 1, up = rnd() * 4.45 + .75;
-      const density = .4 + rnd() * .37;
-      const low = i % 5 === 0;
+      const density = .32 + rnd() * .29;
+      const low = i % 4 === 0;
       if (a <= 0 || a > life) continue;
       const k = a / life, lift = (1 - Math.exp(-a * 1.15)) * size;
-      const diameter = size * (.55 + lift * (3.4 + spread) + k * 8.4);
-      const opacity = smooth(a * 9) * (1 - smooth(k)) * density;
+      const diameter = size * (.63 + lift * (3.1 + spread) + k * 6.2);
+      const opacity = smooth(a * 9) * (1 - smooth(k)) * density * (low || rear ? 1.17 : .87);
+      const eddy = Math.sin(a * 1.73 + start) * lift;
       this.fog(s0 + along * length + (along - .5) * spread * lift + drift * a,
-        t0 + across * width + (across - .5) * spread * lift + .69 * a + d.dl,
-        y0 - .26 + (low ? -up * lift - a : lift * up + .45 * a),
+        t0 + across * width + (across - .5) * spread * lift + crosswind*a + d.dl + eddy*.49,
+        y0 - .26 + (low ? -up * lift - a : lift * up + .51 * a + eddy*.28),
         diameter, opacity, start + spin * lift, a + start);
     }
     if (corner) {
@@ -204,7 +243,7 @@ export class DeckBurst {
     this.reset();
     if (!S) return;
     this.time = time; this.route = S.route; this.limitAt = S.limitAt;
-    const I = quakeIntensity(time, S.limitAt);
+    const I = this.intensity = quakeIntensity(time, S.limitAt);
     if (S.shards) for (const p of S.shards) {
       const age = time - p.born; if (age < 0) continue;
       const offset = roadDisp(S.route, p.s, p.t, time, I, this.d).dl;

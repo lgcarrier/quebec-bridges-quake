@@ -1,4 +1,6 @@
-// Each local programme spans the whole drive, including the optional intro.
+import { preference, remember } from './preferences.js';
+
+// Each local programme spans the whole drive, including the intro.
 // The simulation clock is also the playhead of every untuned station.
 const station = (id, name, fm, genre, title, en = genre) =>
   ({ id, name, fm, genre: { fr: genre, en }, title: { fr: title, en: title } });
@@ -15,11 +17,12 @@ export const stations = [
 ];
 
 export class Radio {
-  constructor(audio) {
+  constructor(audio, firstDrive = false) {
     this.audio = audio;
-    const id = localStorage.getItem('ponts.station');
-    this.station = stations.find(s => s.id === id) || stations[0];
-    const level = Number(localStorage.getItem('ponts.radioVolume') ?? .75);
+    const id = preference('ponts.station');
+    this.preset = stations.find(s => s.id === id) || stations[0];
+    this.station = firstDrive ? stations[0] : this.preset;
+    const level = Number(preference('ponts.radioVolume') ?? .75);
     this.volume = level >= 0 && level <= 1 ? level : .75;
     this.player = document.createElement('audio');
     this.player.preload = 'auto';
@@ -61,6 +64,24 @@ export class Radio {
     }
   }
 
+  // On a slow connection, let the first greeting buffer before enabling Play.
+  // A browser that defers media until a gesture must still reach the menu.
+  waitForSignal() {
+    const p = this.player;
+    if (!this.download && (p.readyState >= p.HAVE_FUTURE_DATA || p.networkState !== p.NETWORK_LOADING)) return;
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timeout);
+        p.removeEventListener('canplay', done);
+        p.removeEventListener('error', done);
+        resolve();
+      };
+      const timeout = setTimeout(done, 2500);
+      p.addEventListener('canplay', done);
+      p.addEventListener('error', done);
+    });
+  }
+
   async bufferStation(src) {
     const controller = this.download = new AbortController();
     this.request = null;
@@ -83,11 +104,21 @@ export class Radio {
     }
   }
 
+  // Keep Vigie playing across the first handoff. Restore an older preset
+  // when the next run starts, unless the driver has already retuned.
+  restorePreset() {
+    if (this.station === this.preset) return;
+    this.station = this.preset;
+    this.load();
+  }
+
   select(id) {
     const next = stations.find(s => s.id === id);
-    if (!next || (next === this.station && this.status !== 'unavailable')) return;
+    if (!next) return;
+    this.preset = next;
+    remember('ponts.station', id);
+    if (next === this.station && this.status !== 'unavailable') return;
     this.station = next;
-    localStorage.setItem('ponts.station', id);
     this.load();
     // A brief tuning sound through the same volume and mute controls.
     if (this.fader && id !== 'off') {
@@ -97,7 +128,7 @@ export class Radio {
 
   setVolume(level) {
     this.volume = level;
-    localStorage.setItem('ponts.radioVolume', level);
+    remember('ponts.radioVolume', level);
     if (this.fader) this.fader.gain.setTargetAtTime(level, this.audio.ctx.currentTime, .025);
   }
 

@@ -4,13 +4,13 @@
 
 A browser driving game set on two bridges between Lévis and Québec City during a **fictional** earthquake. Choose the Pont Pierre-Laporte or the Pont de Québec and drive north at sunset in January. Both crossings run at the same time. Traffic on the other bridge can lose the road under its wheels while you drive.
 
-The demo opens in the driver's seat, with Québec French by default and an English toggle. The public build can lag behind this checkout. Run the local build below to inspect the current version.
+The game opens with a view of the two bridges at dusk while the scene loads. Québec French is the default, with an English toggle on the bridge selection screen. The public build can lag behind this checkout. Run the local build below to inspect the current version.
 
 The Boréal SUV has an animated driver, a live gauge cluster, a schematic route display and functional mirrors. The driver wears fitted suede gloves. Each grip rolls around the curved rim while the wrist flexes and the elbow moves with the turn. Steering travel on screen is limited to about 64 degrees on either side of centre so both hands can stay on the rim. The traffic fleet uses three distance levels. Winter maintenance crews and pedestrians move on the protected service walks. The earthquake affects deck height under each tire, the driver's view and the traffic around you.
 
 ## How to play
 
-1. Select a bridge, then press **Jouer / Play**. You have control immediately. The car is already moving.
+1. Select a bridge, then press **Jouer / Play**. On your first drive, the car drives itself while you listen to Vigie 91.3 FM. Take control at **Prends le volant! / Take the wheel!** After that, either bridge offers **Jouer sans l’intro / Skip intro** and **Revoir l’intro / Replay intro**.
 2. Watch brake lights, dust and cracks in the road. Sections of the road also collapse behind you. Waiting in a queue too long can cost you the crossing.
 3. Press **Esc** to pause the world and audio. **Indicateurs du tablier / Bridge deck indicators** is off by default. Turning it on shows the distance to damaged pavement and a symbol per lane. A cross warns of a break. An arrow means the slab is intact, but there can still be traffic. Your browser remembers this setting.
 4. Reach the north shore before the last aftershock. You lose if the SUV falls, takes too much damage or runs out of time. Use the pause or result menu to change bridges.
@@ -27,6 +27,10 @@ Choose **Moteur graphique / Renderer** on the title screen. The label next to th
 
 Use HTTPS or localhost for WebGPU. A lost GPU during play stops the game and offers a restart in WebGL 2. The restart begins a new run.
 
+Both renderers use the same winter scene. Plowed snow follows the sections of pavement as they break away. Wind carries concrete dust and snow across the roadway. Crashes dent body panels and scatter glass. In the driver's seat, wiper streaks, frost and dust sit on the windshield, with a faint dashboard reflection that shifts with the driver's head. Switch to the train camera to see drifting ice, spray and wave fronts on the river.
+
+Quality levels 2 and 3 combine multisampling with a two-frame temporal filter. The filter uses depth to align the previous view, limits blending on moving objects and discards its history on cuts, restarts and resolution changes. Level 1 skips the filter by default. Add `&taa=0` or `&taa=1` to override it for comparisons.
+
 The four bridge approaches are scenery. On the Québec side, the ramps climb past the Aquarium toward Sainte-Foy and boulevard Laurier. In Lévis they meet Route 132 and the Chaudière valley between Saint-Nicolas and Saint-Romuald. The playable decks retain their straight axes. Ramp tie-ins, grades, building heights and sign legends are approximate.
 
 ## Controls
@@ -37,26 +41,31 @@ The four bridge approaches are scenery. On the Québec side, the ramps climb pas
 | Brake / reverse (hold while stopped) | ↓ or S | ⏷ |
 | Steer | ← → or A D | ◀ ▶ |
 | Handbrake | Space | Ⓟ |
-| Skip intro | Space | Ⓟ |
+| Skip a replay of the intro | Space | Ⓟ |
 | Change camera (driver, hood, chase, helicopter, train) | C | 🎥 button |
 | Look around or orbit the SUV in chase view | Hold and drag | Drag |
+| Look down at the pedals in driver view | Hold P or drag upward | Drag upward and hold |
 | Toggle the freight train camera | T | Cycle cameras |
 | Look behind the SUV | Hold B | — |
 | Follow traffic on the other bridge | Hold V | — |
 | Pause, resume or change settings | Esc | Menu button |
 | Hide or restore HUD | H | — |
-| Retry immediately | R | Retry on the result screen |
+| Restart (from the opening until the first handoff, then directly at the wheel) | R | Restart in the pause menu or Retry on the result screen |
 | Watch the opening again | Shift + R | Replay intro on the result screen |
 | Tune the radio | Hold Q, aim with the mouse or use the wheel or arrow keys, then release Q | Tap the radio, then a station |
 | Sound on/off | M | 🔊 button |
 
-Use `?q=3` for high detail, `?q=2` for the regular desktop setting or `?q=1` for reduced rendering cost. Append `&fixed=1` to disable resolution changes during comparisons. Choose the Pont de Québec with `?bridge=qb`, or watch the optional opening drive with `?intro=1`. Other options include `?lang=en`, `?camera=hood` and `?bot=keys` for a scripted run. Reload without the bot option to drive yourself.
+Release P or let go of the screen to look back at the road. The driver's left boot stays on the footrest. The right boot lifts off the accelerator, moves across and depresses the brake. Once reverse engages, the same key now drives the SUV backward and the foot returns to the accelerator.
+
+Use `?q=3` for high detail, `?q=2` for the regular desktop setting or `?q=1` for reduced rendering cost. Append `&fixed=1` to disable resolution changes during comparisons. Choose the Pont de Québec with `?bridge=qb`. On later visits, `?intro=1` makes Enter replay the opening. Other options include `?lang=en`, `?camera=hood` and `?bot=keys` for a scripted run. Reload without the bot option to drive yourself.
 
 Brake early for stopped traffic. A short press makes a small correction. Hold a direction for about 0.8 seconds at cruising speed to change one lane, then release. The steering assist straightens the SUV through the front tires. It never picks a lane for you. A deliberate handbrake slide, reverse and parking speeds use direct steering. The handbrake locks the rear tires. Crossing the shoulder slush can increase stopping distance. Hold the brake after stopping to engage reverse. The model uses a 120 Hz step, metres and seconds, an automatic six-speed transmission and four contact patches with load-sensitive combined grip. Its parameters are tuned for the game.
 
 ### FM radio
 
-Choose **Avec l’intro / Play intro** to hear the whole broadcast. **Jouer / Play** joins it 21.5 seconds in, as you take the wheel. The first preset is **Vigie**. Both spoken programmes are in Québec French. The hosts feel the quake in their studios at 15 seconds, get separate reports that both bridges are collapsing, then react to aftershocks at 53 and 79 seconds. The shows are scripted fiction.
+The first drive starts with **Vigie** and unlocks tuning and direct starts when you take the wheel at 21.5 seconds. Leaving earlier keeps the full opening for your next attempt. The browser saves this milestone locally for both bridges. If storage is blocked, it lasts until the page reloads.
+
+Both spoken programmes are in Québec French. English captions are on by default in the English interface. The opening also shows captions if the sound is muted or the radio is unavailable. The hosts feel the quake in their studios at 15 seconds, get separate reports that both bridges are collapsing, then react to aftershocks at 53 and 79 seconds. The shows are scripted fiction.
 
 | FM | Station | Programme |
 |---|---|---|
@@ -109,16 +118,20 @@ npm run build          # static build in dist/
 npm run test:sim       # deterministic 120 Hz simulation tests (Node)
 node tests/shores.mjs  # baked land cover, skyline, bridge approaches and scenic traffic
 npm run test:renderers # mode selection, actual GPU backend and recovery
+npm run test:winter    # winter effects, damage, retries and temporal history on both renderers
 npm run test:browser   # smoke test with locally installed Google Chrome
 npm run test:radio     # decoded audio, timing, controls, settings and touch
 npm run test:drive     # both keyboard routes in the packaged game
 npm run test:grip      # ten finger contacts and wrist flexion at 25 wheel angles
+npm run test:cabin     # dashboard clearance, screen sightlines and pedal contact (Node)
+npm run test:exterior  # fleet LODs, glass seams, wheel clearance and ground contact (Node)
+npm run test:bridges   # suspension, truss bearings, clearance, signs, parapets and lamp mounts (Node)
 npm run shots          # screenshots of named poses into qa-out/
 ```
 
 The rendering paths share the same simulation, cameras, geometry and effect clocks. The native path loads `src/render/gpu/` on demand. It uses Three.js node materials, TSL and WGSL and combines the HDR scene, bloom, grading, ACES and grain in a render pipeline. The original path keeps its GLSL shaders and EffectComposer. Check `window.graphicsStatus` for the request, active renderer, readiness, fallback reason and device errors.
 
-The browser checks require a build and a local Chrome installation. Set `CHROME_CHANNEL` to select a different Playwright browser channel. Use `REQUIRE_WEBGPU=1 npm run test:renderers` to require a hardware adapter. Run `RENDERER=webgpu npm run test:drive` or `RENDERER=webgl npm run test:drive` to check both crossings on a specific renderer.
+The browser checks require a build and a local Chrome installation. Set `CHROME_CHANNEL` to select a different Playwright browser channel. Use `REQUIRE_WEBGPU=1 npm run test:renderers` to require a hardware adapter. Run `RENDERER=webgpu npm run test:drive` or `RENDERER=webgl npm run test:drive` to check both crossings on a specific renderer. The same `RENDERER` option selects a single backend for `test:winter` on machines without access to both.
 
 With `npm run preview` running on port 8241, the commands below capture matching views and measure 30 seconds of driving at fixed and adaptive resolutions. Run measurements one at a time. The comparison scripts reject a fallback when a specific renderer is requested. Substitute `qb` for `pl` to measure the other bridge.
 

@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { deckBaseY, QB_ROAD } from '../sim/constants.js';
+import { deckDepthMaterial, patchDeckMaterial } from './deckShader.js';
+import { shorePortals, portalHalf, railAxis } from './bridgeStations.js';
 
 const legends = [
   [73, 'NORD', 'Henri-IV', 'Sainte-Foy'],
@@ -20,8 +22,9 @@ const legends = [
 // tab, leaving the through sign below at the same height as its neighbour.
 function signAtlas() {
   const c = document.createElement('canvas');
-  c.width = c.height = 1024;
+  c.width = c.height = 2048;
   const g = c.getContext('2d');
+  g.scale(2,2);
   const white = '#f6f6e9';
   const text = (str,x,y,size,width) => {
     g.font = 'bold '+size+'px Arial';
@@ -112,15 +115,20 @@ function portal(frame, material, s, quebec, first) {
     add(new THREE.BoxGeometry(w,h,d).rotateZ(angle).translate(x,y,z),hex);
   const tube = (x,y,z,r,h,hex) =>
     add(new THREE.CylinderGeometry(r,r,h,8).translate(x,y,z),hex);
-  const span = quebec ? 13.12 : 13.47;
+  const left=quebec?railAxis(true,-1):0,right=railAxis(quebec,1);
+  const span = right-left;
   const end = span/2;
   // Twin uprights on anchor plates and two chords with alternating braces.
   for (const x of [-end,end]) {
-    box(x,.79,0,.41,.38,1.34,dark);
+    const foot=!quebec && x<0 ? .803 : .855;
+    box(x,(1.51+foot)/2,0,.335,1.51-foot,2*portalHalf,dark);
+    box(x,1.538,0,.362,.064,2*portalHalf+.012,silver);
     for(const z of [-.39,.39]){
-      box(x,.99,z,.39,.07,.48,pale);
-      tube(x,4.39,z,.133,6.8,silver);
-      tube(x,1.36,z,.157,.64,dark);
+      box(x,1.588,z,.35,.062,.451,pale);
+      tube(x,4.717,z,.133,6.18,silver);
+      tube(x,1.764,z,.155,.301,dark);
+      for(const dx of [-.131,.131]) for(const dz of [-.164,.164])
+        tube(x+dx,1.639,z+dz,.024,.049,dark);
       tube(x,7.81,z,.145,.069,pale);
     }
     for (const y of [1.87,4.36,6.66,7.59]) box(x,y,0,.148,.14,.84);
@@ -150,23 +158,25 @@ function portal(frame, material, s, quebec, first) {
     }
     for(const y of [6.06,7.13,8.11]) box(x,y,.569,5.84,.054,.071,pale);
   }
-  const mesh=new THREE.Mesh(mergeGeometries(parts),material);
+  // Store vertices in deck space for the same sway and expansion-joint
+  // step as the parapets, including the reverse side of the bridge.
+  const geo=mergeGeometries(parts);
+  geo.rotateY(s<0?Math.PI:0).translate(quebec?left+end:Math.sign(s)*end,
+    quebec?QB_ROAD.level:deckBaseY(s),-s);
+  const mesh=new THREE.Mesh(geo,material);
   mesh.name='Portique '+(quebec ? 'R-175' : 'A-73')+(s>0 ? ' nord' : ' sud');
-  // Both posts land on the parapets, east of the train on the Québec bridge.
-  mesh.position.set(quebec ? QB_ROAD.offset+6.89 : Math.sign(s)*end,
-    quebec ? QB_ROAD.level : deckBaseY(s),-s);
-  if(s<0) mesh.rotation.y=Math.PI;
+  if(quebec) mesh.position.x=QB_ROAD.offset;
+  mesh.customDepthMaterial=deckDepthMaterial({qb:quebec});
   mesh.castShadow=mesh.receiveShadow=true;
   frame.add(mesh);
 }
 
 export function buildShoreSigns(plFrame,qbFrame) {
-  const material=new THREE.MeshStandardMaterial({
-    map:signAtlas(),vertexColors:true,roughness:.54,metalness:.21,
-  });
-  // Clear the existing lamps every 48 m and the lookout on the east side.
-  portal(plFrame,material,558,false,0);
-  portal(plFrame,material,-606,false,2);
-  portal(qbFrame,material,558,true,4);
-  portal(qbFrame,material,-557,true,6);
+  const map=signAtlas();
+  for(const qb of [false,true]){
+    const material=patchDeckMaterial(new THREE.MeshStandardMaterial({
+      map,vertexColors:true,roughness:.54,metalness:.21,
+    }),{qb});
+    for(const p of shorePortals) if(p.qb===qb) portal(qb?qbFrame:plFrame,material,p.s,qb,p.first);
+  }
 }

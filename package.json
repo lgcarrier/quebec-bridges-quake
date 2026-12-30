@@ -10,7 +10,11 @@
     "test:sim": "node tests/sim.test.mjs",
     "test:drive": "node tests/drive-keys.mjs",
     "test:grip": "node tests/driver-grip.mjs",
+    "test:cabin": "node tests/cabin.mjs",
+    "test:exterior": "node tests/exterior.mjs",
+    "test:bridges": "node tests/suspension.mjs && node tests/truss.mjs && node tests/barriers.mjs && node tests/lamps.mjs",
     "test:renderers": "node tests/renderers.mjs",
+    "test:winter": "node tests/winter.mjs",
     "test:browser": "node tests/browser.test.mjs",
     "test:radio": "node tests/radio.test.mjs",
     "shots": "node tests/shots.mjs"

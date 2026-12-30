@@ -22,13 +22,16 @@ export function oval(g,m,x,y,z,a,b,c,rx=0,ry=0,rz=0) {
 export function tube(g,m,path,r,n=16,sides=8) {
   return mesh(g,m,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map(p=>V(...p))),n,r,sides));
 }
-export function panel(g,m,w,h,r,x,y,z,rx=0,ry=0,crop) {
+export function roundedPath(sh,w,h,r) {
   const a=w/2,b=h/2;
-  const sh=new THREE.Shape();
   sh.moveTo(-a+r,-b); sh.lineTo(a-r,-b); sh.quadraticCurveTo(a,-b,a,-b+r);
   sh.lineTo(a,b-r); sh.quadraticCurveTo(a,b,a-r,b);
   sh.lineTo(-a+r,b); sh.quadraticCurveTo(-a,b,-a,b-r);
   sh.lineTo(-a,-b+r); sh.quadraticCurveTo(-a,-b,-a+r,-b);
+  return sh;
+}
+export function panel(g,m,w,h,r,x,y,z,rx=0,ry=0,crop) {
+  const sh=roundedPath(new THREE.Shape(),w,h,r);
   const geo=new THREE.ShapeGeometry(sh,8),{uv,position:p}=geo.attributes;
   for(let i=0;i<p.count;i++){
     const u=.5+p.getX(i)/w, v=.5+p.getY(i)/h;

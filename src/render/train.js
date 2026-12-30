@@ -51,6 +51,21 @@ function pose(car, time, intensity, out) {
   out.updateMatrix();
 }
 
+// Find the keel at the surface as the stock pitches through the water. A
+// fixed emitter on the nose would leave the train metres ahead of its spray.
+function entryTrace(body,car,first) {
+  const trace = [];
+  const nose = new THREE.Vector3(), tail = new THREE.Vector3();
+  for(let h=first; h<4; h+=.024) {
+    pose(car,car.release+h,0,body);
+    nose.set(0,0,car.length/2).applyMatrix4(body.matrix);
+    tail.set(0,0,-car.length/2).applyMatrix4(body.matrix);
+    if(tail.y < -1.5) break;
+    nose.lerp(tail,THREE.MathUtils.clamp(-nose.y/(tail.y-nose.y),0,1));
+    trace.push({x:nose.x,z:nose.z,time:car.release+h});
+  }
+  return trace;
+}
 const impacts = [];
 for (const car of consist) {
   if (!isFinite(car.release)) continue;
@@ -65,7 +80,8 @@ for (const car of consist) {
       if (corner.y < lowest.y) lowest.copy(corner);
     }
     if (lowest.y <= 0) {
-      impacts.push({ type: 'splash', time: car.release + h, s: -lowest.z, t: lowest.x });
+      impacts.push({ type: 'splash', time: car.release + h, s: -lowest.z, t: lowest.x,
+        trail: entryTrace(body,car,h), engine:car.index === 0 });
       break;
     }
   }
@@ -76,12 +92,12 @@ export const trainCues = [
   ...consist.filter(c => isFinite(c.release)).map(c => ({
     type: 'steel', time: c.release - .35, s: -c.z - 5, t: X,
   })),
-  ...impacts,
+  ...impacts.map(({type,time,s,t})=>({type,time,s,t})),
 ].sort((a, b) => a.time - b.time);
 
 // Steel rail bed and sleepers. Intact bays continue right to the riverbanks.
 // The opening advances from joint to joint under the rolling stock.
-function railway(group, shake) {
+function railway(group, shake, debris) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), rot = new THREE.Euler();
   const p = new THREE.Vector3(), scale = new THREE.Vector3();
   const steel = shake(new THREE.MeshStandardMaterial({ roughness: .62, metalness: .28 }), 'qb-track');
@@ -89,7 +105,9 @@ function railway(group, shake) {
   const geometry = new THREE.BoxGeometry();
   const track = new THREE.InstancedMesh(geometry, steel, 5000);
   const joint = new THREE.InstancedMesh(geometry, steel, 670);
+  joint.name = 'QB rail release';
   const pieces = [];
+  const crossTies = [];
   const color = new THREE.Color();
   let base = 0, n = 0;
   for (let j = -84; j < 84; j++) {
@@ -124,12 +142,41 @@ function railway(group, shake) {
     piece(-11.9, 48.2, 0, .068, 1.12, .095, 0x575452);
     piece(-11.9, 48.77, 0, .1, .099, size, 0x8a897d);
     piece(-11.9, 48.33, 0, .058, .066, size, 0x717067);
+    // Complete each transverse girder in qb.js with the adjoining bay
+    // that tears first. Append last to preserve the original debris seeds.
+    if (shatters && j % 2 === (j < 5 ? 0 : 1))
+      crossTies.push(() => piece(-7.75,45.25,j < 5 ? -size/2 : size/2,9.66,1.52,.77,0x4a5651));
   }
+  for (const tie of crossTies) tie();
   for (const [mesh, count] of [[track, base], [joint, n]]) {
     mesh.count = count; mesh.receiveShadow = true; mesh.frustumCulled = false;
     group.add(mesh);
   }
   joint.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  function posePart(part,i,age) {
+    const jitter = Math.max(0, age - .32);
+    const scatter = jitter * (Math.sin(i * 423.14) * 1.37);
+    const pitch = (1.02 + .59 * Math.sin(part.j * 13)) * age + scatter * .66;
+    const roll = (.47 + .31 * Math.sin(part.j * 3)) * age + scatter * .49;
+    q.setFromEuler(rot.set(pitch, .12 * age + scatter, roll));
+    p.set(part.x - X, part.y - 47.55, part.dz).applyQuaternion(q);
+    const fracture = Math.sin(part.j * 37.6);
+    p.x += X + age * .7 + scatter * 1.15 + jitter * (fracture * 1.2 + .47 * (part.x - X));
+    p.y += 47.55 - age * (3.45 + 4.905 * age) + scatter;
+    p.z += part.z + age * (fracture * .87 - 1.18) + scatter * 1.17;
+  }
+  // Solve each heavy stringer and ballast slab's water crossing once.
+  pieces.forEach((part,i)=>{
+    if(part.scale.y<.4 || part.scale.z<1) return;
+    let lo=2,hi=3.4;
+    for (let k=0;k<10;k++) {
+      const mid=(lo+hi)/2;
+      posePart(part,i,mid);
+      if (p.y>0) lo=mid;
+      else hi=mid;
+    }
+    debris.push({time:part.t+hi,x:p.x,z:p.z});
+  });
   let lastTime = -Infinity;
   return time => {
     if ((time < 35.5 && lastTime < 35.5) || time === lastTime) return;
@@ -137,17 +184,7 @@ function railway(group, shake) {
     if (!joint.visible) return;
     for (let i = 0; i < pieces.length; i++) {
       const part = pieces[i];
-      const age = Math.max(0, time - part.t);
-      const jitter = Math.max(0, age - .32);
-      const scatter = jitter * (Math.sin(i * 423.14) * 1.37);
-      const pitch = (1.02 + .59 * Math.sin(part.j * 13)) * age + scatter * .66;
-      const roll = (.47 + .31 * Math.sin(part.j * 3)) * age + scatter * .49;
-      q.setFromEuler(rot.set(pitch, .12 * age + scatter, roll));
-      p.set(part.x - X, part.y - 47.55, part.dz).applyQuaternion(q);
-      const fracture = Math.sin(part.j * 37.6);
-      p.x += X + age * .7 + scatter * 1.15 + jitter * (fracture * 1.2 + .47 * (part.x - X));
-      p.y += 47.55 - age * (3.45 + 4.905 * age) + scatter;
-      p.z += part.z + age * (fracture * .87 - 1.18) + scatter * 1.17;
+      posePart(part,i,Math.max(0,time-part.t));
       joint.setMatrixAt(i, m.compose(p, q, part.scale));
     }
     joint.instanceMatrix.needsUpdate = true;
@@ -155,9 +192,10 @@ function railway(group, shake) {
 }
 
 export function buildTrain(group, shake) {
-  const track = railway(group, shake);
+  const debris = [];
+  const track = railway(group, shake, debris);
   const stock = rollingStock(group, consist);
-  const particles = trainEffects(group, consist, impacts);
+  const particles = trainEffects(group, consist, impacts, debris);
   const body = new THREE.Object3D();
   return (time, intensity) => {
     track(time);

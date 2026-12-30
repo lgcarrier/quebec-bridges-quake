@@ -1,6 +1,6 @@
 // GPU twin of sim/constants.js deckDisp(): every mesh attached to the Pierre-Laporte deck moves with it.
 import * as THREE from 'three';
-import { PL } from '../sim/constants.js';
+import { PL, deckDisp } from '../sim/constants.js';
 import { gpu } from './backend.js';
 
 function roadUniforms() { return {
@@ -44,7 +44,29 @@ vec2 deckDisp(float s, float t, float sPanel) {
   return vec2(dy, dl);
 }
 `;
-// options: { panel: bool (uses aPanel attribute for gap drop), scale: GLSL expression for displacement weight }
+// z is measured from the saddle, not from the centre of the span.
+export const TOWER_GLSL = /* glsl */ `
+vec3 towerDrift(float y, float z) {
+  float h = clamp(y / 127.0, 0.0, 1.0);
+  return (uQuake * h * h) * vec3(.6 * sin(1.7 * uDTime + .7), 0., 1.1 * sin(1.31 * uDTime + z * .01));
+}
+`;
+
+// The loose strand uses the same deformation as the intact hardware. All
+// of the midspan band sits below 61 m, so changing towers at s=0 is smooth.
+export function moveCablePoint(p, time, quake) {
+  const s = -p.z, z = p.z + Math.sign(s) * PL.tower;
+  const weight = THREE.MathUtils.smoothstep(p.y, 61, 127);
+  const free = 1 - THREE.MathUtils.smoothstep(Math.abs(s), PL.anch - 12, PL.anch - 3);
+  const h = THREE.MathUtils.clamp(p.y / 127, 0, 1);
+  const sway = quake * h * h * weight;
+  const { dl, dy } = deckDisp(s, p.x, time, quake, {});
+  p.x += free * (dl * (1 - weight) + sway * .6 * Math.sin(1.7 * time + .7));
+  p.y += free * dy * (1 - weight);
+  p.z += free * sway * 1.1 * Math.sin(1.31 * time + z * .01);
+  return p;
+}
+
 export function deckVertexPatch(src, opts = {}) {
   const deformation = opts.qb ? DECK_GLSL.slice(0, DECK_GLSL.indexOf('float envV')) + `
     vec2 deckDisp(float s,float t,float sPanel) {
@@ -54,8 +76,10 @@ export function deckVertexPatch(src, opts = {}) {
         (.9*env+.6*48./104.)*sin(1.83*uDTime+s*.006));
     }
   ` : DECK_GLSL;
-  const head = deformation + (opts.panel ? 'attribute vec2 aPanel;\nvarying float vGapK;\n' : '');
-  src = src.replace('#include <common>', '#include <common>\n' + head);
+  const head = deformation + (opts.panel ? 'attribute vec2 aPanel;\nvarying float vGapK;\n' : '')
+    + (opts.upright ? 'attribute float aHeight;\n' : '')
+    + (opts.edge ? 'attribute vec2 aTear;\n' : '');
+  src = src.replace('#include <common>', '#include <common>\n' + head + (opts.cable ? TOWER_GLSL : ''));
   const body = /* glsl */ `
     vec3 transformed = vec3( position );
     #ifdef USE_INSTANCING
@@ -66,28 +90,39 @@ export function deckVertexPatch(src, opts = {}) {
     float dS = -lp3.z, dT = lp3.x;
     float sPan = dS;
     ${opts.panel ? 'sPan = aPanel.x;' : ''}
-    vec2 dd = deckDisp(dS, dT, sPan) * (${opts.scale || '1.0'});
+    vec2 dd = deckDisp(dS, dT, sPan);
     vec3 delta = vec3(dd.y, dd.x, 0.0);
+    ${opts.cable ? `
+      vec3 saddle = towerDrift(lp3.y, lp3.z + sign(dS) * ${f(PL.tower)});
+      delta = mix(delta, saddle, smoothstep(61., 127., lp3.y));
+      delta *= 1. - smoothstep(${f(PL.anch-12)}, ${f(PL.anch-3)}, abs(dS));
+    ` : ''}
     ${opts.panel ? `
     vGapK = 0.0;
     for (int i = 0; i < 8; i++) {
       vec4 g = uGapRect[i]; float to = uGapOpen[i];
       if (to >= 0.0 && aPanel.x > g.x && aPanel.x < g.y && aPanel.y > g.z && aPanel.y < g.w) {
-        // A row of four-metre slabs breaks progressively toward the far
-        // joint. The early rows drop between the floor beams.
-        float seed = fract(sin(aPanel.x * 3.13 + g.z) * 471.7);
-        float age = max(0., to - .055 * (aPanel.x - g.x) - .085 * seed);
-        float a = min(1.65, age * age * (1.2 + seed));
+        // One corner peels first, then the break runs down each stringer.
+        // A panel twists sideways only after its far hinge lets go.
+        float seed = fract(sin(aPanel.x * 3.13 + aPanel.y * 7.21) * 471.7);
+        float across = (aPanel.y-g.z)/(g.w-g.z);
+        float age = max(0., to - .055*(aPanel.x-g.x) - .16*across - .1*seed);
+        float lift = sin(min(1., age*2.4)*3.14159);
+        float tf = max(0., age - .49 - .19*seed);
+        float roll = (seed-.5) * min(3.8,tf*2.6);
+        float side = dT-aPanel.y;
+        float a = min(1.4,age*age*(1.3+1.2*seed)) + tf*(.48+.61*seed);
         float ca = cos(a), sa = sin(a);
         float hinge = aPanel.x + 2.;
         float r = hinge - dS;
         vec3 np = lp3;
-        np.y += (.08 + seed*.14) * sin(min(1., age*3.1)*3.14159) - r * sa;
+        np.y += (.19 + seed*.31) * lift - r*sa + side*sin(roll)*ca;
         np.z += r * (ca - 1.);
-        float tf = max(0., age - .58);
+        np.z += side*sin(roll)*sa;
+        ${opts.upright ? 'np += aHeight*vec3(-sin(roll),cos(roll)*ca-1.,cos(roll)*sa);' : ''}
         np.y -= 4.9 * tf * tf;
-        np.z += tf * (.8 + seed);
-        np.x += tf * (seed - .5) * 1.7;
+        np.z += tf * (.1 + seed);
+        np.x += side*(cos(roll)-1.) + tf * (seed - .5) * 2.4;
         if (age > 5.) np = vec3(0., -500., 0.);
         delta += np - lp3;
         vGapK = clamp(to, 0.0, 1.0);
@@ -106,6 +141,7 @@ export function deckVertexPatch(src, opts = {}) {
       delta.y+=.36*sin(9.*time+seed)*smoothstep(-.66,.0,time)*exp(-age*2.);
       delta.y-=r*sin(angle) + 4.905*age*age;
       delta.z+=r*(cos(angle)-1.)+age*(3.2+seed*2.4);
+      ${opts.upright ? 'delta.yz += aHeight*vec2(cos(angle)-1.,sin(angle));' : ''}
       delta.x+=age*sign(aPanel.y-5.)*(1.8+seed*2.4);
       vGapK=max(vGapK,smoothstep(-.3,.07,time));
       // Cull the entire slab together. A per-vertex height test
@@ -130,9 +166,20 @@ export function deckVertexPatch(src, opts = {}) {
         if(age>3.) delta.y=-500.;
       }
     }` : ''}
-    ${opts.edge ? 'if (dS>=uRear.y && dS<min(uRear.z,uRear.x)) delta.y-=500.;' : ''}
+    ${opts.edge ? `
+      // Each face shares its release station. Never stretch a triangle
+      // between the bridge and the riverbed when the cascade catches up.
+      int cut = int(aTear.x);
+      float dt = uGapOpen[cut] - .055*(dS-uGapRect[cut].x);
+      delta.y -= 1.25*(1.-smoothstep(.02,.29,dt));
+      if (aTear.y>=uRear.y && aTear.y<min(uRear.z,uRear.x)) delta.y-=500.;
+    ` : ''}
     #ifdef USE_INSTANCING
-      delta = inverse(mat3(instanceMatrix)) * delta;
+      ${opts.cable ? `
+      // Upright hangers only scale along Y. A snapped pair has zero
+      // matrices until reset, so never invert those singular transforms.
+      delta.y /= max(instanceMatrix[1].y, .0001);
+      ` : 'delta = inverse(mat3(instanceMatrix)) * delta;'}
     #endif
     transformed += delta;
   `;
@@ -145,7 +192,7 @@ export function patchDeckMaterial(mat, opts = {}, extra) {
     sh.vertexShader = deckVertexPatch(sh.vertexShader, opts);
     if (extra) extra(sh, r);
   };
-  mat.customProgramCacheKey = () => 'deck' + (opts.qb ? 'Q':'L') + (opts.floor?'floor':'') + (opts.edge ? 'edge':'') + (opts.panel ? 'P' : '') + (opts.scale || '') + (extra ? extra.key || 'x' : '');
+  mat.customProgramCacheKey = () => 'deck' + (opts.qb ? 'Q':'L') + (opts.floor?'floor':'') + (opts.edge ? 'edge':'') + (opts.panel ? 'P' : '') + (opts.upright ? 'U' : '') + (opts.cable ? 'cable' : '') + (extra ? extra.key || 'x' : '');
   return mat;
 }
 export function deckDepthMaterial(opts = {}) {

@@ -19,6 +19,7 @@ const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || 'ch
 const errors = [];
 async function pageFor(options) {
   const p = await browser.newPage(options ?? {viewport:{width:1024,height:600}});
+  await p.addInitScript(() => localStorage.setItem('ponts.introSeen', '1'));
   p.on('pageerror',e => errors.push(e.message));
   p.on('console',m => {
     if (m.type()==='error' && m.text()!=='Renderer simulated loss') errors.push(m.text().slice(0,500));

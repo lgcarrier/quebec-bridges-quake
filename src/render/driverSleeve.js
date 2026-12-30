@@ -59,19 +59,24 @@ function panel(parent, material, rows, n, sample, closed = true) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
   geo.setIndex(index);
+  normals(geo,closed?n:0);
+  mesh(parent,material,geo).receiveShadow = true;
+  return geo;
+}
+function normals(geo,n){
   geo.computeVertexNormals();
-  const normal = geo.attributes.normal;
-  if (closed) for (let i=0; i<normal.count; i+=n+1) {
-    const avg = V().fromBufferAttribute(normal,i).add(V().fromBufferAttribute(normal,i+n)).normalize();
+  const normal = geo.attributes.normal, avg=V(), end=V();
+  if (n) for (let i=0; i<normal.count; i+=n+1) {
+    avg.fromBufferAttribute(normal,i).add(end.fromBufferAttribute(normal,i+n)).normalize();
     avg.toArray(normal.array,i*3);
     avg.toArray(normal.array,(i+n)*3);
   }
-  mesh(parent,material,geo).receiveShadow = true;
 }
 
 let ribbing, twill;
 export function driverSleeve(parent,m,s) {
   const coat = group(parent);
+  coat.position.y=-.042;
   ribbing ??= fabric(true);
   twill ??= fabric(false);
 
@@ -120,7 +125,8 @@ export function driverSleeve(parent,m,s) {
     const z = 165*(1-cos(arc)) + h*cos(arc) + tail*sin(arc);
     return [radius*sin(a)+3*bend,y-seam,z,1+.044*pleat];
   }
-  panel(coat,twill,shell,56,([d,w,ao],u)=>{
+  const sides=56;
+  const sleeve=panel(coat,twill,shell,sides,([d,w,ao],u)=>{
     const [x,y,z,light] = point(d,w,(u-.5)*tau);
     return [x,y,z,2*u,d/512,light*ao];
   });
@@ -141,5 +147,35 @@ export function driverSleeve(parent,m,s) {
   const angle = .403;
   const [x,y,z] = point(40,47.7,angle);
   mesh(coat,m.darkMetal,snap,x*.001,y*.001,z*.001,PI/2,0,-angle).receiveShadow = true;
-  return coat;
+  // Keep the cuff on the wrist, ease the elbow out past the knee and
+  // tuck the last ring inside the shoulder even with the wheel at lock.
+  const p=sleeve.attributes.position, bind=p.array.slice();
+  p.setUsage(THREE.DynamicDrawUsage);
+  const end=V(), delta=V(), elbow=V(), transform=new THREE.Matrix4();
+  for(let j=p.count-sides-1;j<p.count-1;j++) end.add(delta.fromBufferAttribute(p,j));
+  end.multiplyScalar(1/sides);
+  const rows=shell.map(([d],i)=>({
+    start:i*(sides+1), shoulder:smoothstep(d,195,490), lift:ridge((d-211)/143)*smoothstep(d,56,169)
+  })).filter(r=>r.lift>0);
+  let previous;
+  return (cabin,lift)=>{
+    if(previous!==undefined && Math.abs(lift-previous)<.001) return;
+    previous=lift;
+    coat.updateWorldMatrix(true,false);
+    transform.copy(coat.matrixWorld).invert().multiply(cabin.matrixWorld);
+    delta.set(-.38+s*.13,1.133,.261).applyMatrix4(transform).sub(end);
+    const low=smoothstep(-lift,.42,1.09);
+    transform.setPosition(0,0,0);
+    elbow.set(s*.041*low,.055*low,0).applyMatrix4(transform);
+    for(const {start,shoulder,lift:weight} of rows){
+      const dx=delta.x*shoulder+elbow.x*weight;
+      const dy=delta.y*shoulder+elbow.y*weight;
+      const dz=delta.z*shoulder+elbow.z*weight;
+      for(let i=start;i<=start+sides;i++)
+        p.setXYZ(i,bind[3*i]+dx,bind[3*i+1]+dy,bind[3*i+2]+dz);
+    }
+    p.needsUpdate=true;
+    normals(sleeve,sides);
+    sleeve.computeBoundingSphere();
+  };
 }

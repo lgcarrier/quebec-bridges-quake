@@ -52,6 +52,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 500)); });
   await page.addInitScript(() => {
+    localStorage.setItem('ponts.introSeen', '1'); // Compare the direct start with the simulated handoff.
     const callbacks = new Map();
     let id = 0, time; const real=performance.now.bind(performance); performance.now=()=>time??real();
     window.requestAnimationFrame = cb => { callbacks.set(++id, cb); return id; };

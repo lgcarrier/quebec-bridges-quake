@@ -6,7 +6,10 @@ import { CAR, TYPES, rng } from '../sim/sim.js';
 import { roadDisp, roadY } from '../sim/constants.js';
 import { WORLD } from './frame.js';
 import { deckUniforms, qbUniforms } from './deckShader.js';
-import { coachwork } from './coachwork.js';
+import { lampFeed, lampLookup, lampSway } from './bridgeLamps.js';
+import { coachwork, trafficModel, runningGear } from './coachwork.js';
+import { vehicleWeather } from './vehicleWeather.js';
+import { fleetDamage, fractureMap } from './vehicleDamage.js';
 
 function markings() {
   const canvas = document.createElement('canvas');
@@ -116,6 +119,7 @@ function weathering() {
 const varyings = /* glsl */ `
   flat varying float vMat;
   varying vec3 vObj; varying vec2 vDecal;
+  varying float vScuff;
   flat varying vec4 vPaint; flat varying vec4 vState;
 `;
 const motion = /* glsl */ `
@@ -124,9 +128,12 @@ const motion = /* glsl */ `
   #ifdef USE_INSTANCING
     attribute vec4 aPaint;
     attribute vec4 aState;
+    attribute vec4 aDent, aFold;
+    attribute vec2 aRide;
   #else
     uniform vec4 uPaintPlate;
     uniform vec4 uState;
+    uniform vec4 uDent, uFold;
     uniform vec3 uWheels[4];
   #endif
   mat2 turn(float a) {
@@ -137,7 +144,8 @@ const motion = /* glsl */ `
     if (aAxle.w == 0.0) return p;
     #ifdef USE_INSTANCING
       // Approximate travelled distance along a straight lane. Stopped wheels stay stopped.
-      vec3 suspension = vec3(0.,0.,sign(instanceMatrix[2].z) * instanceMatrix[3].z / aAxle.y);
+      float travel=dot(aAxle.zx,aRide);
+      vec3 suspension = vec3(travel,0.,sign(instanceMatrix[2].z) * instanceMatrix[3].z / aAxle.y);
     #else
       int wheel = int((aAxle.w - 1.) * 2. + step(0.,aAxle.x));
       vec3 suspension = uWheels[wheel];
@@ -148,6 +156,18 @@ const motion = /* glsl */ `
     if (!isNormal) p += aAxle.xyz + vec3(0., suspension.x, 0.);
     return p;
   }
+  // xz hit location, crush force, and impact axis in the undeformed body.
+  void compressPanel(inout vec3 q, vec4 hit) {
+    if (hit.z<=0.) return;
+    vec2 d=position.xz-hit.xy;
+    vec2 axis=mix(vec2(1.,0.),vec2(0.,1.),hit.w);
+    float r=length(d*(.74+.56*axis));
+    float a=(1.-smoothstep(.08,1.03,r))*(1.-smoothstep(.78,1.22,position.y))*hit.z;
+    float rib=sin(11.*position.y+8.2*d.x-5.2*d.y)*cos(6.2*position.y+9.*d.y);
+    q.xz-=sign(hit.xy)*axis*a*(.21+.087*rib+.084*hit.w);
+    q.y+=a*(.097*rib+.068*smoothstep(.55,1.,position.y));
+    vScuff=max(vScuff,a);
+  }
 `;
 
 // Supplement the prefiltered sky with a cheap analytic reflection of the receding deck
@@ -157,9 +177,15 @@ function bridgeReflection(shader) {
   const { c, u } = WORLD.pl;
   const qb = WORLD.qb;
   shader.uniforms.uTruss = { value: new T.Vector4(qb.c[0],-qb.c[1],qb.u[1],qb.u[0]) };
+  shader.uniforms.uLampFail = lampFeed.failure;
+  shader.uniforms.uDTime = deckUniforms.uDTime;
+  shader.uniforms.uQuake = deckUniforms.uQuake;
   shader.uniforms.uBridge = { value: new T.Vector4(c[0], -c[1], u[1], u[0]) };
   shader.fragmentShader = shader.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
     uniform vec4 uBridge, uTruss;
+    uniform float uLampFail, uDTime, uQuake;
+    ${lampLookup()}
+    ${lampSway()}
     vec3 railReflection(vec3 color, vec3 p, vec3 n, float height, float amount) {
       vec3 dir = normalize(p);
       vec3 ray = (vec4(reflect(-dir,n),0.)*viewMatrix).xyz;
@@ -206,6 +232,22 @@ function bridgeReflection(shader) {
       float sky=smoothstep(-.035,.103,ray.y);
       vec3 tint=mix(vec3(.446,.352,.233),vec3(.17,.227,.312),smoothstep(.048,.49,ray.y));
       color += tint*sky*amount*fresnel*(1.-mask*silhouette)*(.353+.181*amount);
+      // Project the upward ray onto the lamp row and, on the railway bridge,
+      // the overhead lattice. Fade where the reflected footprint gets too large.
+      float upY=max(.08,ray.y);
+      vec2 light=car+r*((truss?6.28:11.05)-height)/upY;
+      vec4 lamp=bridgeLamp(light.y,light.x,0.,truss,uLampFail);
+      if(uQuake>0. && lamp.w>0. && abs(light.y-lamp.z)<1.15)
+        lamp.x+=lampSway(lamp.z,truss,uDTime,uQuake);
+      float glint=(1.-smoothstep(.12,1.15,length(light-lamp.xz)))*lamp.w;
+      float fade=amount*smoothstep(.08,.31,ray.y)*(1.-smoothstep(.44,2.51,fwidth(light.y)));
+      color+=vec3(1.12,.782,.468)*glint*fade*(.41+.66*fresnel);
+      if(truss) {
+        vec2 arch=car+r*(19.-height)/upY;
+        vec3 bars=abs(mod(vec3(arch.y+8.5,arch.y+arch.x*.64,arch.y-arch.x*.64),17.)-8.5);
+        float shade=1.-smoothstep(.19,.97,min(bars.x,min(bars.y,bars.z)+.29));
+        color*=1.-.61*fade*shade*(1.-smoothstep(11.,14.,abs(arch.x)))*step(abs(arch.y),426.9);
+      }
       return color;
     }`);
 }
@@ -229,11 +271,13 @@ export function vehicleMaterial() {
         #else
           vPaint = uPaintPlate; vState = uState;
         #endif
-        // Displace neighbouring panels together so trim and lamps follow the dent.
-        if (vState.w > 0. && aAxle.w < .5 && position.y < 1.18) {
-          float dent = sin(position.x*9.3+position.z*3.1)*cos(position.y*11.3-position.z*3.5);
-          transformed.z -= sign(position.z)*vState.w*(.095+.067*dent)*smoothstep(1.95,2.41,abs(position.z));
-          transformed.x += .043*dent*vState.w;
+        vScuff=0.;
+        if (vState.w > 0. && aAxle.w < .5 && position.y < 1.22) {
+          #ifdef USE_INSTANCING
+            compressPanel(transformed,aDent); compressPanel(transformed,aFold);
+          #else
+            compressPanel(transformed,uDent); compressPanel(transformed,uFold);
+          #endif
         }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + varyings + '\nuniform sampler2D uAtlas, uSalt, uLivery, uGraphics;')
@@ -250,15 +294,24 @@ export function vehicleMaterial() {
         float coat = 0., rough = .5, metal = 0.;
         if (id == 0 || id == 7) {
           if(id == 7) c=vec3(.72,.73,.74);
-          vec2 uv = vec2(vObj.x + .733*vObj.z, vObj.y);
+          // Unfold each corner along the perimeter. A single planar
+          // projection stretches the salt into lines on opposing fenders.
+          float arc=abs(vObj.x)-abs(vObj.z)+dot(vObj.xz,vec2(.13,.11));
+          vec2 uv = vec2(arc+.239*vPaint.a, vObj.y);
           float fleck = texture2D(uSalt,uv*2.13).r;
           float salt = .54*texture2D(uSalt,uv*.694).r + .3*texture2D(uSalt,uv*.117).r + .16*fleck;
-          float grime = (1.-smoothstep(.191,.643,vObj.y-.524*(salt-.5))) * clamp((salt-.17)*.689,0.,1.);
+          float exposure=.43+.47*fract(vPaint.a*.712+.84);
+          float belt=vObj.y-.52*(salt-.5)-.13*exposure;
+          float grime=(1.-smoothstep(.23,.765,belt))*clamp((salt-.097)*1.45,0.,1.);
           float streaks=texture2D(uSalt,uv*vec2(.197,.009)).r;
           float runoff=(1.-smoothstep(.7,2.59,vObj.y))*pow(streaks,3.)*.196;
-          float dirt = clamp(grime+runoff+vState.w*smoothstep(.42,.87,salt),0.,1.);
-          c = mix(c*(.93+fleck*.14), vec3(.137,.123,.106), dirt);
-          rough = .166+.043*fleck+.493*dirt; metal=.587*(1.-dirt); coat=1.-dirt;
+          float chalk=(1.-smoothstep(.33,1.01,belt))*smoothstep(.43,.79,salt)*(.37+.52*streaks);
+          float dirt=clamp(exposure*(.81*grime+.41*chalk+runoff)+vScuff*.45,0.,1.);
+          vec3 crust=mix(vec3(.115,.094,.074),vec3(.396,.37,.323),clamp(chalk+salt*.29,0.,1.));
+          c=mix(c*(.93+fleck*.14), crust, dirt);
+          float scar=smoothstep(.08,.53,vScuff)*smoothstep(.28,.69,fleck);
+          c=mix(c,vec3(.169,.167,.161)*(.21+streaks*2.1),scar);
+          rough=.166+.043*fleck+.57*dirt; metal=.587*(1.-dirt)+.29*scar; coat=1.-dirt;
         }
         else if (id == 1) { c = vec3(.011,.018,.027); rough=.102; coat=.53; }
         else if (id == 2) { c = vec3(.019,.021,.024); rough=.65; }
@@ -319,6 +372,7 @@ export function vehicleMaterial() {
         else if(id==31) { c=vec3(.973,.454,.011); metal=.126; rough=.34; }
         else if(id==32) { c=vec3(.156,.138,.126); metal=.88; rough=.447; }
         else if(id==33) { c=vec3(.153,.173,.194); metal=.76; rough=.31; }
+        if(id==4 || id==5 || id==6 || id==15) glow*=1.-.93*smoothstep(.24,.73,vScuff);
         diffuseColor.rgb=c;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metal;')
@@ -336,22 +390,50 @@ export function vehicleMaterial() {
   return mat;
 }
 
-function glassMaterial() {
-  if (gpu) return gpu.glazingMaterial();
+function glassMaterial(pane) {
+  if (gpu) return gpu.glazingMaterial(pane,fractureMap());
   const glass = new T.MeshStandardMaterial({ color: 0x1a2631, roughness: .088, metalness: .13,
     transparent: true, opacity: .64, depthWrite: false, envMapIntensity: 1.68, side: T.DoubleSide });
   glass.forceSinglePass = true;
   glass.onBeforeCompile = sh => {
     bridgeReflection(sh);
+    if(pane) sh.uniforms.uPane={value:pane};
+    sh.uniforms.uFracture={value:fractureMap()};
     // Heat traces on rear windscreens only, fading to the pixel footprint.
-    sh.vertexShader = 'varying vec3 vPane;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPane=position;');
-    sh.fragmentShader = 'varying vec3 vPane;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
+    sh.vertexShader = `
+      varying vec3 vPane; flat varying vec4 vBreak;
+      #ifdef USE_INSTANCING
+        attribute vec4 aPane;
+      #else
+        uniform vec4 uPane;
+      #endif
+    `+sh.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vPane=position;
+      #ifdef USE_INSTANCING
+        vBreak=aPane;
+      #else
+        vBreak=uPane;
+      #endif`);
+    sh.fragmentShader = 'uniform sampler2D uFracture; varying vec3 vPane; flat varying vec4 vBreak;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
       float y=vPane.y*22.;
       float traces = step(vPane.y,1.8) * (1.-smoothstep(.017,.027+fwidth(y),abs(fract(y)-.5))) * (1.-smoothstep(.17,.75,fwidth(y)));
       outgoingLight=railReflection(outgoingLight,vViewPosition,normal,vPane.y,1.26);
       outgoingLight += .53*reflectedLight.indirectSpecular;
       outgoingLight+=vec3(.026,.013,.007)*traces*step(1.,vPane.z)*smoothstep(.51,.67,abs(normal.z));
       diffuseColor.a += pow(1.-abs(dot(normalize(vViewPosition),normal)),3.)*.41;
+      float footprint=length(fwidth(vPane));
+      if(vBreak.w>0.) {
+        vec3 d=(vPane-vBreak.xyz)/vBreak.w;
+        vec2 p=abs(vBreak.x)>.67 && abs(vBreak.z)<1.62 ? d.zy : d.xy;
+        vec2 st=.5+p*length(d)/max(.0001,4.8*length(p));
+        float lod=log2(max(1.,footprint*48./vBreak.w));
+        vec2 fracture=textureLod(uFracture,st,lod).rg;
+        if(fracture.r<.5) discard;
+        float cut=fracture.g;
+        outgoingLight+=vec3(.56,.75,.83)*cut;
+        diffuseColor.a=min(1.,diffuseColor.a+.38*cut);
+      }
       #include <opaque_fragment>`);
   };
   return glass;
@@ -362,22 +444,23 @@ function glassMaterial() {
 function contactShadows(parent, capacity, uniforms) {
   const geo = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   geo.setAttribute('aContact', new T.InstancedBufferAttribute(new Float32Array(capacity*4),4));
+  geo.setAttribute('aTires', new T.InstancedBufferAttribute(new Float32Array(capacity*4),4));
   const mat = gpu ? gpu.contactMaterial(uniforms) : new T.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms,
     vertexShader: /* glsl */ `
-      varying vec2 vUv, vDeck; flat varying vec4 vContact;
+      varying vec2 vUv, vDeck; flat varying vec4 vContact, vTires;
       #include <common>
       #include <logdepthbuf_pars_vertex>
-      attribute vec4 aContact;
+      attribute vec4 aContact, aTires;
       void main(){
-        vContact=aContact;
+        vContact=aContact; vTires=aTires;
         vec4 p = instanceMatrix*vec4(position,1.);
         vDeck = vec2(-p.z,p.x); vUv = uv;
         gl_Position=projectionMatrix*modelViewMatrix*p;
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      varying vec2 vUv, vDeck; flat varying vec4 vContact;
+      varying vec2 vUv, vDeck; flat varying vec4 vContact, vTires;
       uniform vec4 uGapRect[8]; uniform float uGapOpen[8];
       #include <common>
       #include <logdepthbuf_pars_fragment>
@@ -388,23 +471,24 @@ function contactShadows(parent, capacity, uniforms) {
         float len=vContact.w;
         float z=(.5-vUv.y)*(len+5.4);
         vec2 d=vec2(abs(vUv.x-.5)*2.76,abs(z)/(len*.66));
-        float a=(1.-smoothstep(.49,.971,d.x))*(1.-smoothstep(.67,.966,d.y));
-        float axleDistance=abs(abs(z)-len*.298);
+        float a=(1.-smoothstep(.52,.933,d.x))*(1.-smoothstep(.683,.984,d.y));
+        float axleDistance=min(abs(z-vTires.x),abs(z-vTires.y));
         if (len>14.) axleDistance=min(abs(z+6.974),min(abs(abs(z+1.914)-.601),abs(abs(z-6.904)-.659)));
-        vec2 tireDist=vec2(d.x-.565,axleDistance*.597);
-        float tires=1.-smoothstep(.071,.219,length(tireDist));
+        vec2 tireDist=vec2(abs(vUv.x-.5)*vTires.w-vTires.z,axleDistance*.79);
+        float tires=1.-smoothstep(.104,.279,length(tireDist));
         for (int i=0; i<8; i++){
           vec4 g=uGapRect[i];
           if(uGapOpen[i]>.13 && vDeck.x>g.x && vDeck.x<g.y && vDeck.y>g.z && vDeck.y<g.w) discard;
         }
-        float shade=min(.987,.934*a+.626*tires);
+        float shade=min(.968,.838*a+.75*tires);
         float end=abs(z)-len*.5;
         float lit=smoothstep(-.41,.064,end)*(1.-smoothstep(.077,2.63,end));
-        float dx=d.x-.508;
-        float spot=lit*exp2(-dx*dx*15.3)*(1.-smoothstep(.8,1.293,d.x));
+        float dx=d.x-.483;
+        float streak=.52+.48*sin(56.*vDeck.y+sin(1.73*vDeck.x+vDeck.y*11.));
+        float spot=lit*(exp2(-dx*dx*19.)*.73+exp2(-dx*dx*136.)*(.46+.81*streak));
         float fleck=fract(sin(dot(floor(vDeck*vec2(79.,122.)),vec2(12.41,75.31)))*9351.);
-        vec3 spill=z>0. ? vec3(.049,.0007,.0003)*(.35+vContact.y*2.5) : vec3(.071,.059,.044)*vContact.x;
-        spill+=vec3(.112,.029,.002)*vContact.z;
+        vec3 spill=z>0. ? vec3(.058,.0007,.0003)*(.35+vContact.y*3.) : vec3(.083,.069,.052)*vContact.x;
+        spill+=vec3(.123,.031,.002)*vContact.z;
         float alpha=max(shade,spot*.318);
         gl_FragColor=vec4(vec3(.0009,.0012,.0021)+spill*spot*(.77+.35*fleck)/max(.011,alpha),alpha);
       }`,
@@ -428,22 +512,39 @@ export class VehicleSet {
     this.types = {}; this.meshes = []; this.glass = glassMaterial();
     const total = Object.values(counts).reduce((n, v) => n + v, 0);
     this.contact = contactShadows(parent, total + 1, deckUniforms);
-    for (const [type, n] of Object.entries(counts)) {
-      this.types[type] = [0, 1, 2].map(lod => {
-        const { solid, glazing } = coachwork(type, lod);
-        const body = instances(parent, solid, mat, n, type + ' LOD ' + lod, lod < 2);
-        for (const name of ['aPaint', 'aState']) solid.setAttribute(name, new T.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+    this.heroGear=runningGear('suv',true);
+    this.weather=vehicleWeather(parent);
+    this.damage=fleetDamage(parent,this.types);
+    mat.heroImpact=this.damage.hero;
+    const models={alpine:'suv',sport:'suv',wagon:'sedan'};
+    for (const model of [...Object.keys(counts),...Object.keys(models)]) {
+      const type=models[model]??model, n=counts[type];
+      if (!n) continue;
+      const gear=runningGear(type);
+      this.types[model] = [0, 1, 2].map(lod => {
+        const { solid, glazing } = coachwork(type, lod, false, model);
+        const body = instances(parent, solid, mat, n, model + ' LOD ' + lod, lod < 2);
+        // Keep all instance attributes in one binding on eight-slot WebGPU devices.
+        const properties=new T.InstancedInterleavedBuffer(new Float32Array(n*18),18).setUsage(T.DynamicDrawUsage);
+        for (const [k,name] of ['aPaint','aState','aDent','aFold'].entries())
+          solid.setAttribute(name,new T.InterleavedBufferAttribute(properties,4,k*4));
+        solid.setAttribute('aRide',new T.InterleavedBufferAttribute(properties,2,16));
         this.meshes.push(body);
-        const glass = glazing && instances(parent, glazing, this.glass, n, type + ' windows', false);
+        if(glazing) glazing.setAttribute('aPane',new T.InstancedBufferAttribute(new Float32Array(n*4),4));
+        const glass = glazing && instances(parent, glazing, this.glass, n, model + ' windows', false);
         if (glass) this.meshes.push(glass);
-        return { body, glass };
+        return { body, glass, gear };
       });
     }
     this.matrix = new T.Matrix4(); this.quat = new T.Quaternion();
     this.rot = new T.Euler(0, 0, 0, 'YXZ'); this.pos = new T.Vector3(); this.scale = new T.Vector3(); this.color = new T.Color();
     this.disp = {dy: 0, dl: 0};
   }
+  impact(e,state) { this.damage.impact(e,state); }
+  reset() { this.damage.reset(); }
   begin(s, time, car, route='pl', remoteFocus=null) {
+    this.weather.begin(time);
+    this.damage.update(time);
     this.remoteFocus = remoteFocus;
     if (!gpu && this.route !== route) this.contact.material.needsUpdate = true;
     this.route = route;
@@ -451,12 +552,14 @@ export class VehicleSet {
     this.s = s; this.time = time;
     for (const mesh of this.meshes) mesh.count = 0;
     this.contact.count = 0;
-    if (car && !car.air) {
+    if (car && !car.air && !car.fall) {
       const q = deckUniforms.uQuake.value;
       roadDisp(this.route,s, car.t, time, q, this.disp);
       this.pos.set(car.t + this.disp.dl, roadY(this.route,s,car.t,time,q), -s);
       this.align(s, car.t, car.psi, 0, 0);
-      this.shadow(CAR,1,car.brake>.1?1:0,0);
+      this.matrix.compose(this.pos,this.quat,this.scale.set(1,1,1));
+      this.weather.emit(this.matrix,'suv',311,0,car.vx,car.t,this.heroGear);
+      this.shadow(CAR,this.heroGear,1,car.brake>.1?1:0,0);
     }
   }
   align(s, x, h, pitch, roll) {
@@ -467,40 +570,71 @@ export class VehicleSet {
     this.rot.set(pitch + Math.atan(dz*cs + dx*sn), -h, roll + Math.atan(dx*cs - dz*sn));
     this.quat.setFromEuler(this.rot);
   }
-  shadow(dims, head, brake, amber) {
+  shadow(dims, gear, head, brake, amber) {
     const shadow = this.contact;
     this.pos.y += .027;
     this.matrix.compose(this.pos, this.quat, this.scale.set(dims.wid * 2.121, 1, dims.len + 5.4));
     shadow.geometry.attributes.aContact.setXYZW(shadow.count,head,brake,amber,dims.len);
+    shadow.geometry.attributes.aTires.setXYZW(shadow.count,gear.axles[0],gear.axles.at(-1),gear.track,this.scale.x);
     shadow.setMatrixAt(shadow.count++, this.matrix);
   }
-  push(type, x, y, z, h, pitch, roll, paint, state, id = 0, falling = false, otherTransform = null) {
+  push(type, x, y, z, h, pitch, roll, paint, state, id = 0, falling = false, otherTransform = null, speed = 0) {
     const center = otherTransform ? this.remoteFocus : this.s;
     const distance = center === null ? Infinity : Math.abs(z + center);
     const lod = distance < 29 || (falling && distance<125) ? 0 : distance < 119 ? 1 : 2;
-    const { body, glass } = this.types[type][lod];
+    const { body, glass, gear } = this.types[trafficModel(type,id)][lod];
+    const damage = !otherTransform && this.damage.forTraffic(type,id,state[3]>0,h);
     this.pos.set(x, y, z);
-    if (!falling && !otherTransform && lod < 2) this.align(-z, x, h, pitch, roll);
+    const grounded=!falling && !otherTransform && lod<2;
+    // Limit body lean to the available suspension stroke. The deck grade
+    // still applies to the entire vehicle, including tire contact patches.
+    if (grounded) {
+      const {axles,track}=gear;
+      const travel=Math.max(-axles[0],axles.at(-1))*Math.abs(pitch)+track*Math.abs(roll);
+      const limit=gear.stroke;
+      if(travel>limit){ pitch*=limit/travel; roll*=limit/travel; }
+      this.align(-z,x,h,pitch,roll);
+    }
     else this.quat.setFromEuler(this.rot.set(pitch, -h, roll));
     this.matrix.compose(this.pos, this.quat, this.scale.set(1, 1, 1));
     if (otherTransform) this.matrix.premultiply(otherTransform);
     const i = body.count++;
     body.setMatrixAt(i, this.matrix);
-    if (glass) glass.setMatrixAt(glass.count++, this.matrix);
+    if (glass) {
+      glass.setMatrixAt(glass.count++, this.matrix);
+      const hole = damage?.pane;
+      if(hole) glass.geometry.attributes.aPane.setXYZW(i,hole.x,hole.y,hole.z,hole.w);
+      else glass.geometry.attributes.aPane.setXYZW(i,0,0,0,0);
+    }
     this.color.set(paint); // Three.js already converts hex from sRGB into linear.
     body.geometry.attributes.aPaint.setXYZW(i, this.color.r, this.color.g, this.color.b, id % 11 + 1);
-    body.geometry.attributes.aState.setXYZW(i, state[0], state[1], state[2], state[3]);
-    if (!falling && !otherTransform && lod < 2) this.shadow(TYPES[type],state[0],state[1],state[2]);
+    const {aState,aDent,aFold,aRide}=body.geometry.attributes;
+    aRide.setXY(i,grounded ? pitch : 0,grounded ? -roll : 0);
+    const dent=damage?.dent, fold=damage?.fold;
+    if(dent) aDent.setXYZW(i,dent.x,dent.y,dent.z,dent.w);
+    else aDent.setXYZW(i,0,0,0,0);
+    if(fold) aFold.setXYZW(i,fold.x,fold.y,fold.z,fold.w);
+    else aFold.setXYZW(i,0,0,0,0);
+    aState.setXYZW(i, state[0], state[1], state[2], Math.max(state[3],dent?.z??0,fold?.z??0));
+    if(!falling && !state[3]) this.weather.emit(this.matrix,type,id,distance,speed,x,gear);
+    if (grounded) {
+      this.rot.x-=pitch; this.rot.z-=roll;
+      this.quat.setFromEuler(this.rot);
+      this.shadow(TYPES[type],gear,state[0],state[1],state[2]);
+    }
   }
   end() {
+    this.weather.end();
     this.contact.instanceMatrix.needsUpdate = true;
     this.contact.geometry.attributes.aContact.needsUpdate = true;
+    this.contact.geometry.attributes.aTires.needsUpdate = true;
     for (const mesh of this.meshes) {
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) continue;
       mesh.instanceMatrix.needsUpdate = true;
       const attrs = mesh.geometry.attributes;
-      if (attrs.aPaint) attrs.aPaint.needsUpdate = attrs.aState.needsUpdate = true;
+      if (attrs.aPaint) attrs.aPaint.needsUpdate=true;
+      if (attrs.aPane) attrs.aPane.needsUpdate=true;
     }
   }
 }
@@ -510,6 +644,8 @@ export function buildHero(mat) {
     uPaint: { value: new T.Color(0.32, .03, .035) },
     uPaintPlate: { value: new T.Vector4() },
     uState: { value: new T.Vector4(1, 0, 0, 0) },
+    uDent: { value:mat.heroImpact.dent },
+    uFold: { value:mat.heroImpact.fold },
     uWheels: { value: Array.from({ length: 4 }, () => new T.Vector3()) },
   };
   const m = gpu ? gpu.heroMaterial(mat, uni) : mat.clone();
@@ -519,7 +655,7 @@ export function buildHero(mat) {
   }
   const { solid, glazing } = coachwork('suv', 0, true);
   const mesh = new T.Mesh(solid, m); mesh.name = 'Boréal'; mesh.castShadow = mesh.receiveShadow = true;
-  const windows = new T.Mesh(glazing, glassMaterial());
+  const windows = new T.Mesh(glazing, glassMaterial(mat.heroImpact.pane));
   mesh.add(windows);
   mesh.userData.uni = uni;
   mesh.userData.update = (car) => {

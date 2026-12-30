@@ -1,7 +1,10 @@
 // Particle effects: sparks, dust and spray puffs, falling debris, snapped hanger ropes, snow flurries.
 import { hangerTip } from '../sim/failure.js';
+import { DECK_HALF, deckBaseY, quakeIntensity } from '../sim/constants.js';
+import { moveCablePoint } from './deckShader.js';
 import { vehicleSpray } from './trainFx.js';
 import { DeckBurst } from './shards.js';
+import { snowfall, winterShafts } from './winterAir.js';
 import { breakEdges } from './breaks.js';
 import * as THREE from 'three';
 import { gpu } from './backend.js';
@@ -72,18 +75,12 @@ export class FX {
     // ropes: snapped hangers (2 segments each)
     this.ropes = []; this.ropeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.085, 1, 10), new THREE.MeshStandardMaterial({ color: 0x5a5347, metalness: 0.7, roughness: 0.4 }), 180);
     this.ropeMesh.count = 0; this.ropeMesh.frustumCulled = false; this.ropeMesh.castShadow = true; deckGroup.add(this.ropeMesh);
-    // snow flurries around the camera (world)
-    const N = 2600; this.snowN = N; const sp = new Float32Array(N * 3); this.snowSeed = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) { this.snowSeed[i * 3] = Math.random(); this.snowSeed[i * 3 + 1] = Math.random(); this.snowSeed[i * 3 + 2] = Math.random(); }
-    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3).setUsage(THREE.DynamicDrawUsage));
-    const sz = new Float32Array(N).fill(0.05); const sc = new Float32Array(N * 4); for (let i = 0; i < N; i++) sc.set([0.75, 0.8, 0.9, 0.55], i * 4);
-    sg.setAttribute('aSize', new THREE.BufferAttribute(sz, 1)); sg.setAttribute('aCol', new THREE.BufferAttribute(sc, 4));
-    this.snowUni = { uPx: { value: 800 } };
-    this.snow = gpu ? gpu.particleQuads(sg, this.snowUni.uPx, false, true) : new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: this.snowUni, vertexShader: ptsVS, fragmentShader: ptsFS(true), transparent: true, depthWrite: false }));
-    this.snow.frustumCulled = false; scene.add(this.snow);
+    winterShafts(deckGroup,opts.route);
+    // Both bridges share one volume around the active camera.
+    if (opts.route === 'pl') this.updateSnow = snowfall(scene);
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3(); this._e = new THREE.Euler();
   }
-  setPx(px) { this.sparks.uni.uPx.value = this.dust.uni.uPx.value = this.snowUni.uPx.value = px; }
+  setPx(px) { this.sparks.uni.uPx.value = this.dust.uni.uPx.value = px; }
   // deck-frame helpers: (s, t, y) -> local (t, y, -s)
   sparkBurst(s, t, y, n = 40, speed = 6) {
     for (let i = 0; i < n; i++) {
@@ -108,22 +105,28 @@ export class FX {
     this.sparkBurst(g.s1, tm, y, 41, 7);
   }
   cableSnap(c, time) {
-    const top = this.cableY(c.s);
+    const x = c.side * DECK_HALF, quake = quakeIntensity(time);
+    const top = moveCablePoint(this._v.set(x, this.cableY(c.s) - .83, -c.s), time, quake);
     this.ropes.push({ c, t0: time });
-    this.sparkBurst(c.s, c.a[1], top - 1, 50, 5);
-    this.sparkBurst(c.s, c.a[1], this.surface(c.s, c.a[1]) + 0.5, 40, 6);
+    this.sparkBurst(-top.z, top.x, top.y, 50, 5);
+    const foot = moveCablePoint(this._v.set(x, deckBaseY(c.s) + .42, -c.s), time, quake);
+    this.sparkBurst(-foot.z, foot.x, foot.y, 40, 6);
   }
   update(dt, time, S) {
     this.sparks.update(dt); this.dust.update(dt); this.spray.update(time);
+    this.edges.update(S);
     this.bursts.update(S, time);
-    // ropes
+    // Update also runs between rendered frames while seeking a replay.
+    // Use simulation time here, not the previous frame's shader uniforms.
+    const quake = this.ropes.length ? quakeIntensity(time, S.limitAt) : 0;
     let k = 0;
     for (const r of this.ropes) {
-      const c = r.c; const age = time - r.t0; const top = this.cableY(c.s);
+      const c = r.c, age = time - r.t0, x = c.side * DECK_HALF;
+      if (age < 0) continue;
+      const offset = Math.sign(c.skew) * .35, foot = c.s + offset, head = c.s - offset;
       const tip = hangerTip(c, time);
-      const a = new THREE.Vector3(c.a[1], this.surface(c.s, c.a[1]) + .13, -c.s);
-      const b = new THREE.Vector3(tip.t, this.surface(tip.s, tip.t) + .095 + tip.lift, -tip.s);
-      const topP = new THREE.Vector3(c.side * 14.6, top, -c.s);
+      const a = moveCablePoint(new THREE.Vector3(x, deckBaseY(foot) + .26, -foot), time, quake);
+      const topP = moveCablePoint(new THREE.Vector3(x, this.cableY(head) - .58, -head), time, quake);
       const segment = (p, q) => {
         this._v.subVectors(q, p);
         const length = this._v.length();
@@ -134,39 +137,32 @@ export class FX {
       // The upper strand stays attached to the main cable. Its tail recoils
       // clear of the roadway while the short lower end slaps the shoulder.
       let prev = topP;
+      const recoil = 1 - Math.exp(-age * 7);
       for (let j = 1; j <= 9; ++j) {
         const u = j / 9;
         const p = topP.clone().lerp(a, u);
-        p.x += c.side * u * (1.18 + Math.sin(age * 5.2 - u * 3.2) * 1.7 * Math.exp(-age * .5));
-        p.y += u * Math.min((top-a.y)*.85, c.len + Math.sin(age*8)*Math.exp(-age)*.5);
-        p.z += Math.sin(age*4.5-u*5) * u * 1.5 * Math.exp(-age*.45);
+        p.y += u * Math.min((topP.y-a.y)*.85, c.len + Math.sin(age*8)*Math.exp(-age)*.5);
+        const clear = THREE.MathUtils.smoothstep(p.y-a.y,1.12,1.6);
+        p.x += c.side * u * Math.sin(age * 5.2 - u * 3.2) * Math.min(1.7,c.len*.7) * recoil * clear * Math.exp(-age * .5);
+        p.z += 2 * offset * u + Math.sin(age*4.5-u*5) * u * 1.5 * recoil * Math.exp(-age*.45);
         segment(prev,p); prev=p;
       }
+      // Route the lower end over the parapet from the other socket. Keep
+      // the deck-space contact tip shared with the collision simulation.
       prev = a;
       for (let j = 1; j <= 7; ++j) {
-        const u = j / 7;
-        const p = a.clone().lerp(b, u);
-        p.z += Math.sin(u*Math.PI)*(.23 + .23*Math.exp(-age*2)*Math.sin(age*10));
-        p.y += Math.sin(u*Math.PI)*(.03 + .18*Math.exp(-age)*Math.sin(age*13));
+        const u = j / 7, down = Math.max(0, (j-4)/3);
+        const s = THREE.MathUtils.lerp(foot,tip.s,u) - Math.sin(u*Math.PI)*(.23 + .23*Math.exp(-age*2)*Math.sin(age*10));
+        const reach = Math.abs(tip.t), inner = Math.max(13.02,reach);
+        const t = j<4 ? DECK_HALF - .83*((j-1)/2)**2 : THREE.MathUtils.lerp(inner,reach,down);
+        const end = Math.max(.095 + tip.lift, 1.68 * THREE.MathUtils.smoothstep(reach,13.02,13.25));
+        const apex = Math.max(1.68,end);
+        const y = j<4 ? THREE.MathUtils.lerp(.26,apex,1-(1-j/3)**3) : THREE.MathUtils.lerp(apex,end,Math.sin(down*Math.PI/2));
+        const p = moveCablePoint(new THREE.Vector3(c.side*t,deckBaseY(s)+y,-s), time, quake);
         segment(prev,p); prev=p;
       }
     }
     this.ropeMesh.count = k; this.ropeMesh.instanceMatrix.needsUpdate = true;
   }
-  updateSnow(cam, t, wind) {
-    const { centerPosition, position } = this.snow.geometry.attributes;
-    const p = centerPosition ?? position; const R = 38, H = 26;
-    const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
-    for (let i = 0; i < this.snowN; i++) {
-      const a = this.snowSeed[i * 3], b = this.snowSeed[i * 3 + 1], c = this.snowSeed[i * 3 + 2];
-      let x = a * 2 * R + wind[0] * t * (0.6 + c * 0.6) + Math.sin(t * (0.8 + c) + a * 30) * 0.6;
-      let y = -(t * (0.9 + c * 0.8)) + b * H;
-      let z = c * 2 * R + wind[1] * t * (0.6 + a * 0.6) + Math.cos(t * (0.7 + b) + c * 20) * 0.6;
-      x = ((x - cx) % (2 * R) + 3 * R) % (2 * R) - R + cx; y = ((y - cy) % H + 1.5 * H) % H - H / 2 + cy; z = ((z - cz) % (2 * R) + 3 * R) % (2 * R) - R + cz;
-      if (Math.hypot(x-cx, y-cy, z-cz)<1.9) y-=H;
-      p.setXYZ(i, x, y, z);
-    }
-    p.needsUpdate = true;
-  }
-  reset() { for (const P of [this.sparks, this.dust]) P.life.fill(0); this.spray.reset(); this.bursts.reset(); this.ropes = []; this.edges.reset(); }
+  reset() { for (const P of [this.sparks, this.dust]) P.life.fill(0); this.spray.reset(); this.bursts.reset(); this.ropes = []; this.ropeMesh.count = 0; this.edges.reset(); }
 }

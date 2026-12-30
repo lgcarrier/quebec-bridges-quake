@@ -1,3 +1,4 @@
+@import './loading.css';
 :root{--fg:#f3efe6;--mut:#b9b4aa;--acc:#ffb347;--bg:rgba(10,13,20,.62)}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b0e14;overflow:hidden;font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;color:var(--fg);-webkit-user-select:none;user-select:none;touch-action:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
@@ -18,7 +19,7 @@ body.touch #touch{display:block}
 #touch .tl,#touch .tr{position:absolute;bottom:28px;display:flex;gap:14px;pointer-events:auto}
 #touch .tl{left:20px;bottom:150px}#touch .tr{right:20px}
 body.touch #hud-left{bottom:auto;top:70px;left:14px;padding:10px 14px;min-width:150px}body.touch .big{font-size:30px}
-#touch button{width:76px;height:76px;border-radius:50%;background:rgba(15,18,26,.55);border:1px solid rgba(255,255,255,.25);font-size:28px}
+#touch button{width:76px;height:76px;border-radius:50%;background:rgba(10,15,25,.77);border:1px solid rgba(255,255,255,.48);font-size:28px}
 #touch button.on{background:rgba(255,179,71,.55)}
 #touch .gas{height:110px;border-radius:38px}
 
@@ -102,6 +103,9 @@ h2{font-size:clamp(40px,min(7vw,9vh),68px)}
 .primary:disabled{opacity:.5;cursor:wait}
 .primary:enabled:hover{background:#ffcb81}
 #b-play{flex:1;min-width:26%}
+#b-lang{margin-left:auto;padding:7px 13px;font-size:14px}
+#title .btns button{padding-inline:clamp(9px,3.5vw,24px)}
+#title .btns{flex-wrap:nowrap}
 #b-intro:disabled{opacity:.5;cursor:wait}
 #radio-volume{accent-color:var(--acc);min-width:80px;width:36%;margin-left:auto;touch-action:pan-y}
 #radio-value{min-width:48px;text-align:right;color:var(--acc);font-size:14px;font-variant-numeric:tabular-nums}
@@ -116,12 +120,31 @@ h2{font-size:clamp(40px,min(7vw,9vh),68px)}
   #title .btns{gap:8px}
   #title .btns button{padding-inline:clamp(8px,3vw,15px)}
 }
-@media(orientation:portrait){body.touch #radio-subtitle:not(:empty){bottom:calc(242px + 1vh);max-width:92vw}}
+@media(orientation:portrait){
+  body.touch #radio-subtitle:not(:empty){bottom:235px;max-width:92vw}
+  body.touch #hud-top:has(#msg:not(:empty)){
+    width:fit-content;max-width:92%;margin-inline:auto;padding:8px 14px;
+    background:#060e1bcd;border-radius:10px;text-wrap:balance;
+  }
+}
 @media(orientation:landscape) and (max-height:560px){
   body.touch #radio-subtitle:not(:empty){bottom:4%;max-width:calc(100vw - 330px);font-size:13px}
 }
-#loading{color:#d5d5d4;font-size:12px;max-width:125px}
-#loading[data-i=ready]{display:none}
+#broadcast,.opening .tune,.opening #hud :is(#hud-left,#touch,#b-radio){display:none}
+.opening #broadcast{
+  position:absolute;left:20px;top:20px;display:flex;align-items:center;gap:9px;
+  border-radius:20px;background:#08111cce;color:#fff;padding:10px 15px;
+  font:650 13px/1.45 system-ui,sans-serif;
+}
+#broadcast i{height:7px;width:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 9px #ffb347ac}
+@media(max-width:900px){
+  .opening #broadcast{top:10px;left:9px;padding:9px 10px;font-size:12px}
+  body.touch.opening #hud #hud-top{top:62px}
+}
+@media(max-width:395px){
+  body.touch.opening #hud-right{gap:3px;right:4px}
+  body.touch.opening #hud-right .pill{min-width:34px;padding-inline:6px}
+}
 .ghost{background:#151e28a8;border:1px solid #ffffff52;padding:13px 23px}
 .ghost:hover{background:#2d3744da}
 .secondary{gap:12px 30px}
@@ -201,7 +224,6 @@ h3{margin:clamp(20px,4vh,40px) 0 12px}
   .keys{gap:8px}
   .keys li{font-size:12px;gap:5px;flex-wrap:wrap}
   .keys kbd{font-size:11px}
-  #loading{flex-basis:100%;max-width:none}
   .options label{padding:13px 0}
 }
 @media(max-height:580px){
@@ -209,6 +231,7 @@ h3{margin:clamp(20px,4vh,40px) 0 12px}
   h1,:lang(en) h1{font-size:clamp(38px,10vh,55px);margin:.09em 0}
   h2{font-size:clamp(33px,8vh,44px)}
   .kicker{font-size:10px}
+  #b-lang{padding:5px 10px;font-size:12px}
   .lead{font-size:14px}
   .routes,.options{margin-top:12px}
   .routes label{padding:8px 14px;min-height:54px;gap:14px}

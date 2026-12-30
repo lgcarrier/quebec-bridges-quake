@@ -107,9 +107,9 @@ export function driverHand(wheel,m,s,geometry,glove){
 
   // Local -Y runs down the arm, into the turned edge of the knit.
   const frame=group(arm,0,0,0,-Math.acos(.7),.15);
-  driverSleeve(frame,m,s).position.y=-.042;
+  const sleeve=driverSleeve(frame,m,s);
   const direction=V();
-  return angle=>{
+  return (angle,cabin)=>{
     // The elbow rises and moves out as this hand pushes up the rim.
     // Aim a constant-length forearm in column space, then bring that
     // direction back into the mirrored hand's bind pose.
@@ -122,5 +122,6 @@ export function driverHand(wheel,m,s,geometry,glove){
       .applyAxisAngle(tangent,-roll);
     arm.quaternion.setFromUnitVectors(forearm,direction);
     wrist.quaternion.identity().slerp(arm.quaternion,.5);
+    sleeve(cabin,lift);
   };
 }

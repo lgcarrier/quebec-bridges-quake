@@ -2,7 +2,6 @@
 // Poses and travel are functions of simulation time, including when replaying.
 import * as THREE from 'three';
 import { T_QUAKE, quakeIntensity, deckBaseY, deckDisp } from '../sim/constants.js';
-import { patchDeckMaterial, deckDepthMaterial } from './deckShader.js';
 import { joints, makePedestrian, peopleMaterial } from './winterClothing.js';
 
 const { sin, cos, PI } = Math;
@@ -20,36 +19,6 @@ const walkers = [
   [321,1,0,0], [361,1,3,0], [384,-1,1,0], [428,1,2,0], [432,1,0,0],
   [475,1,1,0], [557,1,0,0], [561,1,2,0], [604,1,0,0],
 ];
-
-function outerHandrail(parent) {
-  // Four-metre sections use the same pivots and displacement as the deck slabs.
-  const unit = new THREE.BoxGeometry(), src = unit.attributes.position;
-  const pos = [], panels = [], idx = [];
-  for (const side of [-1, 1]) for (let s = -760; s < 716; s += 4) {
-    if (Math.abs(Math.abs(s+2) - 526) < 12) continue;
-    const x = 14.555 * side;
-    for (const h of [0, .58, 1.14]) {
-      const start = pos.length/3;
-      for (let i = 0; i < src.count; i++) {
-        const u = s + 2 + src.getZ(i) * (h ? 4 : .05);
-        const y = deckBaseY(u) + (h || .57) + src.getY(i) * (h ? .049 : 1.14);
-        pos.push(x + src.getX(i) * .052, y, -u);
-        panels.push(s+2, x);
-      }
-      for (let i = 0; i < unit.index.count; i += 3)
-        idx.push(start+unit.index.getX(i), start+unit.index.getX(i+2), start+unit.index.getX(i+1));
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
-  g.setAttribute('aPanel',new THREE.Float32BufferAttribute(panels,2));
-  g.setIndex(idx); g.computeVertexNormals();
-  const steel = new THREE.MeshStandardMaterial({ color:0x8c8d88, metalness:.56, roughness:.51 });
-  const guard = new THREE.Mesh(g,patchDeckMaterial(steel,{panel:true}));
-  guard.name = 'Service walk guard'; guard.receiveShadow = true;
-  guard.customDepthMaterial = deckDepthMaterial({panel:true});
-  parent.add(guard);
-}
 
 function rig(material, pair, actor, id) {
   const [s, side, style, travel] = actor;
@@ -138,7 +107,6 @@ export async function buildPeople(plG,tier) {
   const material = peopleMaterial(atlas);
   const wardrobe = [0,1,2,3].map(id => ({ low:makePedestrian(id,false), high:makePedestrian(id,true) }));
   const group = new THREE.Group(); group.name = 'Service walks';
-  outerHandrail(group);
   const actors = walkers.map((actor,id) => {
     const person = rig(material,wardrobe[actor[2]],actor,id); group.add(person.mesh);
     return person;

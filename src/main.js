@@ -34,21 +34,40 @@ import { Radio, stations } from './radio.js';
 import { createRadioWheel } from './radioWheel.js';
 import { captions } from './radioCaptions.js';
 import { STR } from './i18n.js';
+import { preference, remember } from './preferences.js';
+import { progress, stage, revealMenu, showLoadError } from './loading.js';
 
 const qs = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-let lang = (qs.get('lang') || localStorage.getItem('ponts.lang')) === 'en' ? 'en' : 'fr';
+let lang = (qs.get('lang') || preference('ponts.lang')) === 'en' ? 'en' : 'fr';
+let introSeen = preference('ponts.introSeen') === '1';
 const T = () => STR[lang];
-function applyLang() {
+function updateStartOptions() {
+  document.body.classList.toggle('opening', !introSeen);
+  $('b-intro').hidden = !introSeen;
+  $('b-play').textContent = introSeen ? T().direct : T().play;
+  $('start-hint').textContent = introSeen ? T().lead : T().listen;
+}
+function translatePage() {
   document.documentElement.lang = lang;
-  showRenderer(T());
+  updateStartOptions();
   document.querySelectorAll('[data-i]').forEach((el) => { const v = T()[el.dataset.i]; if (typeof v === 'string') el.textContent = v; });
   $('b-lang').textContent = T().lang; $('b-lang2').textContent = lang === 'fr' ? 'EN' : 'FR';
-  $('camname').textContent = T().cam[camMode];
-  wheel.update();
   document.title = lang === 'fr' ? 'Les Ponts — séisme fictif à Québec' : 'The Bridges — a fictional Québec earthquake';
 }
-function toggleLang() { lang = lang === 'fr' ? 'en' : 'fr'; localStorage.setItem('ponts.lang', lang); applyLang(); refreshMsg(); }
+function applyLang() {
+  translatePage();
+  showRenderer(T());
+  if (preference('ponts.radioSubs') === null) subs.checked = lang === 'en';
+  $('camname').textContent = T().cam[camMode];
+  wheel.update();
+}
+function toggleLang() { lang = lang === 'fr' ? 'en' : 'fr'; remember('ponts.lang', lang); applyLang(); refreshMsg(); }
+
+translatePage();
+progress(4);
+const audio = new Audio();
+const radio = new Radio(audio, !introSeen);
 
 // ---------------------------------------------------------------- renderer + scene
 function onRendererFailure(error) {
@@ -74,10 +93,8 @@ else {
   scene.fog = new THREE.Fog(FOG.color, 1, 1e6);
 }
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.055, 90000);
-const post = new Post(renderer, scene, camera, tier);
+const post = new Post(renderer, scene, camera, tier, qs.has('taa') ? qs.get('taa')==='1' : tier>1);
 if (qs.get('shadows') === 'off') renderer.shadowMap.enabled = false;
-const audio = new Audio();
-const radio = new Radio(audio);
 
 const CAMS = ['driver', 'hood', 'chase', 'drone', 'train'];
 let camMode = CAMS.includes(qs.get('camera')) ? qs.get('camera') : 'driver';
@@ -98,7 +115,7 @@ const menu=createMenu({ route, select(value) {
 
 const wheel = createRadioWheel({
   stations, getState: () => radio.display(lang),
-  canOpen: () => started && !paused && !ended && !graphics.errors.length,
+  canOpen: () => introSeen && started && !paused && !ended && !graphics.errors.length,
   onSelect: id => radio.select(id),
   onOpenChange(open) {
     if (open) {
@@ -116,8 +133,8 @@ level.oninput = () => {
   $('radio-value').value = level.value + ' %';
   wheel.update();
 };
-subs.checked = localStorage.getItem('ponts.radioSubs') === 'on';
-subs.onchange = () => localStorage.setItem('ponts.radioSubs', subs.checked ? 'on' : 'off');
+subs.checked = preference('ponts.radioSubs') === 'on';
+subs.onchange = () => remember('ponts.radioSubs', subs.checked ? 'on' : 'off');
 
 // Suspending Web Audio alone would leave the media clock running.
 function syncPlayback() {
@@ -133,7 +150,8 @@ function updateRadio() {
   if (!ended && !frozen) radio.sync(S.time);
   wheel.update();
   const script = captions[radio.station.id];
-  const line = subs.checked && script && !ended && script.find(([start, end]) => start <= S.time && S.time < end);
+  const silentOpening = !introSeen && (radio.status !== 'playing' || audio.muted || !radio.volume);
+  const line = (subs.checked || silentOpening) && script && !ended && script.find(([start, end]) => start <= S.time && S.time < end);
   const el = $('radio-subtitle');
   const text = line ? line[lang === 'fr' ? 2 : 3] : '';
   if (el.textContent !== text) el.textContent = text;
@@ -148,19 +166,26 @@ async function loadTex(name, srgb) {
 }
 
 async function load() {
+  progress(10);
   world = await (await fetch('data/world.json')).json(); setWorld(world);
   const skyInfo = await (await fetch('assets/sky.json')).json();
   const mats = ['asphalt_02', 'concrete_wall_008', 'rock_face', 'rustic_stone_wall', 'rusty_painted_metal', 'snow_02'];
   const tex = {};
   const jobs = [];
   for (const m of mats) for (const k of ['diff', 'nor', 'rough']) jobs.push(loadTex(m + '_' + k, k === 'diff').then((t) => { tex[m + '_' + k] = t; }));
-  const [terrBuf, landmap, skyBg, env] = await Promise.all([
+  const assets = [
     inflate('data/terrain.bin'),
     new THREE.TextureLoader().loadAsync('data/landmap.png'),
     new THREE.TextureLoader().loadAsync('assets/sky_bg.jpg'),
     new HDRLoader().loadAsync('assets/sky_env_1k.hdr'),
     ...jobs,
-  ]);
+  ];
+  let complete = 0;
+  const [terrBuf, landmap, skyBg, env] = await Promise.all(assets.map(async job => {
+    const asset = await job;
+    progress(10 + 35 * ++complete / assets.length);
+    return asset;
+  }));
   hf = new Heightfield(terrBuf, world);
 
   // sky + image-based light, both rotated so the HDRI sun matches SUN_DIR
@@ -186,10 +211,11 @@ async function load() {
   scene.add(approaches);
   const terr = buildTerrain(hf, tex, landmap, world); scene.add(terr.group);
   water = new Water(renderer, { scale: post.T.reflect }); scene.add(water.mesh);
+  await stage(54);
 
   lampFail = { value: 0 }; camLocal = { value: new THREE.Vector3() };
   plG = bridgeFrame(world.pl.c, world.pl.u); plG.add(buildPL(tex, { lampFail, camLocal })); scene.add(plG);
-  qbG = bridgeFrame(world.qb.c, world.qb.u); qbG.add(buildQB(tex)); scene.add(qbG);
+  qbG = bridgeFrame(world.qb.c, world.qb.u); qbG.add(buildQB(tex, {lampFail})); scene.add(qbG);
   buildShoreSigns(plG, qbG);
   roads.pl=plG;
   roads.qb=new THREE.Group();
@@ -197,6 +223,7 @@ async function load() {
   qbG.add(roads.qb);
   buildRoad(roads.qb,tex,{lampFail,camLocal:qbLocal},true);
   qbG.updateMatrixWorld(true);
+  await stage(66);
 
   const vmat = vehicleMaterial(envRT.texture);
   const counts = { suv: 1 };
@@ -208,16 +235,18 @@ async function load() {
   carNode = new THREE.Object3D(); plG.add(carNode);
   hero = buildHero(vmat); hero.receiveShadow = true; hero.userData.uni.uPaint.value.setRGB(0.32, 0.03, 0.035); carNode.add(hero);
   cockpit = await buildCockpit(tier); carNode.add(cockpit);
+  progress(75);
   glass=new Windshield(cockpit);
   for(const key of ['pl','qb']) {
     effects[key]=new FX(roads[key],scene,{route:key,cableY,
       surface:(s,t)=>surfaceY(runs[key],s,t)});
   }
-  effects.qb.snow.visible=false;
   fleet.traverse(o=>o.layers.enable(1));
 
   people = await buildPeople(plG, tier);
+  progress(80);
   city = await buildCity(hf, world, tier, (x,y) => onRoad(x,y) || inRiver(x,y), terr.sunVis, landmap); scene.add(city);
+  await stage(88);
   // Mirrors draw the sky, bridge structures, lights and road users, without the high-cost terrain.
   for (const obj of [sky, sun, hemi, plG, qbG]) obj.traverse(o => o.layers.enable(1));
   carNode.traverse(o => o.layers.disable(1));
@@ -228,7 +257,15 @@ async function load() {
     draw(performance.now());
     warmDriverView();
     await renderer.backend.device.queue.onSubmittedWorkDone();
-  } else renderer.compile(scene, camera);
+  } else {
+    renderer.compile(scene, camera);
+    draw(performance.now());
+    post.pair?.reset();
+  }
+  if (!introSeen) {
+    progress(96);
+    await radio.waitForSignal();
+  }
 }
 
 // Compile driver-only materials on the real HDR target, including the first
@@ -255,6 +292,8 @@ function warmDriverView() {
     renderer.render(scene, eye);
     cockpit.userData.reflect(renderer, scene, carNode, -2, sun.shadow);
   } finally {
+    // Warming the cockpit overwrote the frame saved for the title view.
+    post.pair?.reset();
     renderer.setRenderTarget(target);
     for (const node of hidden) node.visible = false;
     mark.visible = false;
@@ -267,11 +306,16 @@ function warmDriverView() {
 let finishTimer;
 let msgKey = 'm_intro', subKey = 's_intro', msgUntil = 0, flash = 0, shakeKick = 0, lastAfter = 0;
 function reset(direct=false) {
+  // Every entry point (including keyboard and pause retries) uses this gate.
+  direct = direct && introSeen;
+  if (introSeen) radio.restorePreset();
   fitSunShadow(sun.shadow, started);
   centerView(); clearInputs();
   $('hud').classList.remove('minimal'); clearTimeout(finishTimer);
   lastAfter=0; flash=shakeKick=acc=0; chase.init=false; ended=false;
   water.uniforms.uRipple.value.z=-100;
+  traffic.reset();
+  post.pair?.reset();
   $('end').classList.add('hidden');
   const {hangers,hangerIndex}=plG.children[0].userData;
   for (const h of hangerIndex) hangers.setMatrixAt(h.i,h.m);
@@ -298,7 +342,7 @@ function retry() {
   if (paused) { paused = false; menu.setPaused(false); }
   if(camMode==='train') changeView(viewBeforeTrain);
   reset(true);
-  audio.alert();
+  if (introSeen) audio.alert();
 }
 function pause() {
   if (!started || paused || ended) return;
@@ -321,7 +365,7 @@ function setMsg(m, s, dur = 4) { msgKey = m; subKey = s; msgUntil = (S ? S.time 
 function refreshMsg() {
   const show = S && S.time < msgUntil;
   $('msg').textContent = show && msgKey ? T()[msgKey] : ''; $('sub').textContent = show && subKey ? T()[subKey] : '';
-  if (S && S.autopilot && started && !show) $('sub').textContent = document.body.classList.contains('touch') ? T().skipTouch : T().skip;
+  if (introSeen && S && S.autopilot && started && !show) $('sub').textContent = document.body.classList.contains('touch') ? T().skipTouch : T().skip;
 }
 function hideHanger(c) {
   const g = plG.children[0].userData; const z = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -367,7 +411,15 @@ function tick(live) {
 function handleEvents(live) {
   for (const e of S.events) {
     if (e.type === 'quake') { setMsg('m_quake', 's_quake', 5); if (live) { audio.quakeHit(); flash = 0.25; } }
-    else if (e.type === 'handoff') { setMsg('m_hand', route==='qb'?'s_hand_qb':'s_hand', 2.25); if (live) audio.alert(); }
+    else if (e.type === 'handoff') {
+      if (!introSeen && started && live) {
+        introSeen = true;
+        remember('ponts.introSeen', '1');
+        updateStartOptions();
+        setMsg('m_hand', 'lead', 4);
+      } else setMsg('m_hand', route==='qb'?'s_hand_qb':'s_hand', 2.25);
+      if (live) audio.alert();
+    }
     else if (e.type === 'crack') {
       fx.cracks(S.gaps[e.id]);
       if (live && Math.abs(e.s - S.car.s) < 165) audio.groan(.22, (e.t - S.car.t) * .1);
@@ -381,7 +433,11 @@ function handleEvents(live) {
     }
     else if (e.type === 'gap') { const g = S.gaps[e.id]; fx.gapOpen(g, S.time); if (live) { const d = Math.abs(g.s0 - S.car.s); audio.breakDeck(d, THREE.MathUtils.clamp((e.t-S.car.t)/10,-1,1)); } }
     else if (e.type === 'cable') { const c = S.cables[e.id]; fx.cableSnap(c, S.time); hideHanger(c); if (live) audio.snap(Math.abs(c.s - S.car.s), c.side * 0.6); }
-    else if (e.type === 'hit') { if (live) { audio.crash(Math.min(1, e.amt / 20)); shakeKick = Math.min(1, e.amt / 15); } fx.sparkBurst(e.s ?? S.car.s, e.t ?? S.car.t, S.car.y + 0.6, 30, 5); }
+    else if (e.type === 'hit') {
+      traffic.impact(e, S);
+      if (live) { audio.crash(Math.min(1, e.amt / 20)); shakeKick = Math.min(1, e.amt / 15); }
+      fx.sparkBurst(e.s ?? S.car.s, e.t ?? S.car.t, S.car.y + 0.6, 30, 5);
+    }
     else if (e.type === 'horn') { if (live && Math.abs(e.s-S.car.s) < 85) audio.horn(Math.abs(e.s - S.car.s), (e.t-S.car.t)*.12); }
     else if (e.type === 'land') { if (live) audio.thud(0.5 * e.k + 0.2, 0, 60); }
     else if(e.type==='glass') {
@@ -463,7 +519,7 @@ document.querySelectorAll('#touch button').forEach((b) => {
 });
 if (matchMedia('(pointer: coarse)').matches || qs.get('touch')) document.body.classList.add('touch');
 // Hold and drag to check the mirrors, the side of the road, or the bodywork.
-const look={ id:null, yaw:0, pitch:0, sx:0, sy:0 };
+const look={ id:null, yaw:0, pitch:0, glance:0, sx:0, sy:0 };
 canvas.addEventListener('pointerdown',e=>{
   if(!started || paused || ended || look.id!==null) return;
   look.id=e.pointerId; look.sx=e.clientX; look.sy=e.clientY;
@@ -473,10 +529,15 @@ canvas.addEventListener('pointermove',e=>{
   if(e.pointerId!==look.id) return;
   const limit=camMode==='chase'?Math.PI:1.49;
   look.yaw=THREE.MathUtils.clamp((look.sx-e.clientX)/innerWidth*limit*2.4,-limit,limit);
-  look.pitch=THREE.MathUtils.clamp((look.sy-e.clientY)/innerHeight*.76,-.18,.17);
+  const rise=(look.sy-e.clientY)/innerHeight;
+  // Keep small mirror checks shallow. A longer upward drag brings the
+  // driver's lap and pedals into view, even on a short touch screen.
+  look.pitch=camMode==='driver'
+    ? THREE.MathUtils.clamp(rise*.76+Math.max(0,rise-.085)*2.55,-.18,1.15)
+    : THREE.MathUtils.clamp(rise*.76,-.18,.17);
 });
 canvas.addEventListener('lostpointercapture',e=>{if(e.pointerId===look.id) look.id=null;});
-function centerView(){look.id=null; look.yaw=look.pitch=0;}
+function centerView(){look.id=null; look.yaw=look.pitch=look.glance=0;}
 function changeView(next) {
   centerView();
   if(next==='train' && camMode!=='train') viewBeforeTrain=camMode;
@@ -487,17 +548,20 @@ function toggleMute() { audio.setMuted(!audio.muted); menu.setMuted(audio.muted)
 $('b-cam').onclick = cycleCam; $('b-mute').onclick = toggleMute; $('b-lang').onclick = toggleLang; $('b-lang2').onclick = toggleLang;
 $('b-retry').onclick = retry;
 $('b-replay').onclick = () => reset();
-$('b-play').onclick = () => startGame();
+$('b-play').onclick = () => startGame(false);
 $('b-intro').onclick = () => startGame(true);
 function startGame(intro = qs.has('intro')) {
+  if (!graphics.ready || $('title').inert) return;
   started=true; audio.start(); $('title').classList.add('hidden'); $('hud').classList.remove('hidden');
   reset(!intro);
 }
-function skipIntro() { retry(); }
+function skipIntro() { if (introSeen) retry(); }
 
 // ---------------------------------------------------------------- cameras
 const chase = { origin: new THREE.Vector3(), init: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _origin = new THREE.Vector3();
+const eyeLevel = new THREE.Quaternion();
+const eyeTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.116,0,0));
 const _d = { dy: 0, dl: 0 };
 let titleT = 0;
 function placeCar() {
@@ -564,11 +628,26 @@ function updateCamera(dt) {
     const driver = camMode === 'driver';
     const c = S.car;
     const p = driver ? [-0.38 - (c.ay || 0) * .002, 1.40, .15 + (c.ax || 0) * .0028] : [0, 1.52, -1.35];
-    _v.set(...p); carNode.localToWorld(_v); camera.position.copy(_v);
+    const target=driver && keys.KeyP ? 1.10 : 0;
+    look.glance+=THREE.MathUtils.clamp(target-look.glance,-dt*5.8,dt*5.8);
+    const pitch=look.glance>0 ? Math.max(look.pitch,look.glance) : look.pitch;
+    const down=driver ? THREE.MathUtils.smoothstep(pitch,.28,1.07) : 0;
+    _v.set(...p);
+    // Dip under the rim and lean slightly away from the descending
+    // glove. Blend into car space so the gaze stays centred on the lap.
+    if(down) _v.lerp(_origin.set(-.38-.038*Math.tanh(c.steer*6),1.255,.06),down);
+    carNode.localToWorld(_v); camera.position.copy(_v);
     _w.set(p[0] + (driver ? .92 : 0), p[1] - (driver ? 2.34 : 1.34), p[2] - 20); carNode.localToWorld(_w); camera.lookAt(_w);
-    camera.rotateY(look.yaw); camera.rotateX(-look.pitch);
+    if(down) {
+      carNode.getWorldQuaternion(eyeLevel);
+      eyeLevel.multiply(eyeTilt);
+      camera.quaternion.slerp(eyeLevel,down);
+    }
+    camera.rotateY(look.yaw*(1-.92*down));
+    camera.rotateX(-pitch+down*.11*Math.max(0,1-camera.aspect));
     camera.rotateZ((c.roll || 0) * .54);
     camera.fov = driver ? THREE.MathUtils.clamp(54 + (1.77 - camera.aspect) * 15, 50, 76) : 63;
+    if(down) camera.fov=THREE.MathUtils.lerp(camera.fov,THREE.MathUtils.clamp(77+(1-camera.aspect)*36,77,98),down);
   }
   // quake shake + impact kick
   const sh = I * 0.5 + shakeKick; const t = S.time;
@@ -586,7 +665,7 @@ function syncWorld(dt) {
   shakeUniforms.uDTime.value = time; shakeUniforms.uQuake.value = I;
   const clock = started ? time : titleT;
   approaches.userData.update(clock);
-  water.uniforms.uTime.value = clock; water.uniforms.uQuake.value = I;
+  water.update(clock, I, started);
   lampFail.value = Math.min(0.35, Math.max(0, (time - T_QUAKE) * 0.03));
   city.userData.glow.uFlick.value = Math.min(1, I); city.userData.glow.uTime.value = clock;
   // traffic
@@ -602,12 +681,12 @@ function syncWorld(dt) {
       const h=a.dir>0 ? a.psi : Math.PI+a.psi;
       const blink=(a.hazard||a.crashed) && (time*1.5+a.id*.37)%1<.5 ? 1 : 0;
       traffic.push(a.type,a.t+_d.dl,y,-a.s,h,a.fall?.tilt??a.acc*.003,a.fall?.roll??-a.lat*.012,
-        a.paint,[1,a.brake>.1?1:0,blink,a.crashed?.6:0],a.id,!!a.fall,transform);
+        a.paint,[1,a.brake>.1?1:0,blink,a.crashed?.6:0],a.id,!!a.fall,transform,a.v);
     }
   }
   const p=peer.car;
   roadDisp(peer.route,p.s,p.t,time,I,_d);
-  if(!p.fell) traffic.push('suv',p.t+_d.dl,p.y,-p.s,p.psi,p.pitch,p.roll,0x8c2025,[1,0,0,0],300,!!p.fall,otherTransform);
+  if(!p.fell) traffic.push('suv',p.t+_d.dl,p.y,-p.s,p.psi,p.pitch,p.roll,0x8c2025,[1,0,0,0],300,!!p.fall,otherTransform,p.vx);
   traffic.end();
   people.update(runs.pl, dt);
   placeCar();
@@ -653,7 +732,7 @@ function onResize() {
   const f = px.h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
   effects.pl.setPx(f); effects.qb.setPx(f); city.userData.glow.uPx.value = f;
 }
-addEventListener('resize', () => { if (water) onResize(); });
+addEventListener('resize', () => { if (city) onResize(); });
 
 // ---------------------------------------------------------------- loop
 let last = performance.now(), acc = 0;
@@ -674,7 +753,7 @@ function draw(now) {
   renderer.info.reset();
   syncWorld(frozen ? 0 : dt);
   updateCamera(dt);
-  effects.pl.updateSnow(camera, started ? S.time : titleT, [1.5, 0.6]);
+  effects.pl.updateSnow(started ? S.time : titleT);
   plG.worldToLocal(camLocal.value.copy(camera.position));
   roads.qb.worldToLocal(qbLocal.value.copy(camera.position));
   if (started) {
@@ -689,7 +768,8 @@ function draw(now) {
   const aerial = !started || camMode === 'drone' || camMode==='train' || !!S.car.fall || !!keys.KeyV;
   water.uniforms.uReflOn.value = aerial ? 1 : 0;
   if (aerial) water.render(scene, camera);
-  post.composer.render();
+  const view = !started ? 'title' : keys.KeyV ? 'other' : keys.KeyB ? 'back' : camMode;
+  post.draw(view, started ? S.time : titleT);
   if (cockpit.visible) cockpit.userData.reflect(renderer, scene, carNode, S.time, sun.shadow);
   if (!qs.has('fixed') && !frozen && post.adapt(dt, now / 1000)) onResize();
 }
@@ -700,7 +780,7 @@ window.GAME = {
   get started() { return started; },
   get radio() { return { ...radio.display(lang), volume: radio.volume, position: radio.player.currentTime, open: wheel.open }; },
   get S() { return S; }, get peer(){return peer;}, get paused(){return paused;}, renderer, camera, scene,
-  stats: () => ({ backend:graphics.active, tier, route, paused, indicators:S.indicators, glass:S.glass?.length||0, cam: camMode, phase: S.phase, time: +S.time.toFixed(2), s: +S.car.s.toFixed(1), kmh: Math.round(S.car.vx * 3.6), damage: S.car.damage, calls: renderer.info.render.drawCalls ?? renderer.info.render.calls, tris: renderer.info.render.triangles, px: post.pixel, scale: post.scale, motor: audio.motor.error || audio.motor.voices.length, effects: Object.keys(audio.effects || {}).length }),
+  stats: () => ({ backend:graphics.active, tier, taa:post.pair?.weight ?? null, route, paused, indicators:S.indicators, glass:S.glass?.length||0, cam: camMode, phase: S.phase, time: +S.time.toFixed(2), s: +S.car.s.toFixed(1), kmh: Math.round(S.car.vx * 3.6), damage: S.car.damage, calls: renderer.info.render.drawCalls ?? renderer.info.render.calls, tris: renderer.info.render.triangles, px: post.pixel, scale: post.scale, motor: audio.motor.error || audio.motor.voices.length, effects: Object.keys(audio.effects || {}).length }),
   start: startGame, reset, setCam: changeView, freeze: (v = true) => { frozen = v; syncPlayback(); }, lang: (l) => { lang = l; applyLang(); },
   hideUI: (v = true) => { for (const id of ['hud', 'title', 'end']) $(id).style.visibility = v ? 'hidden' : ''; },
   skipTo: (t, mode = 'win') => {
@@ -717,14 +797,18 @@ window.GAME = {
 
 applyLang();
 $('b-play').disabled = true;
-load().then(() => {
+load().then(async () => {
   if (graphics.errors.length) return;
   graphics.ready = true;
   requestAnimationFrame(frame);
-  $('loading').dataset.i='ready'; $('loading').textContent = T().ready; $('b-play').disabled = false; window.GAME.ready = true;
+  await revealMenu();
+  if (graphics.errors.length) return;
+  $('b-play').disabled = false;
   $('b-intro').disabled = false;
-  if (qs.get('autostart')) startGame();
+  window.GAME.ready = true;
+  // Vigie needs the first click, tap or Enter to unlock browser audio.
+  if (introSeen && qs.get('autostart')) startGame();
 }).catch(e => {
   if (gpu) return onRendererFailure(e);
-  console.error(e); $('loading').textContent = 'Erreur · ' + e.message; window.GAME.error = String(e);
+  console.error(e); showLoadError(T().loadError); window.GAME.error = String(e);
 });

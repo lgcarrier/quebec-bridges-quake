@@ -1,9 +1,10 @@
 import { rendererChoice } from './render/backend.js';
+import { preference, remember } from './preferences.js';
 
 const storageKey = 'ponts.renderer';
 const selector = document.getElementById('graphicsBackend');
 const current = document.getElementById('graphics-active');
-const requested = rendererChoice(new URLSearchParams(location.search).get('renderer'), localStorage.getItem(storageKey));
+const requested = rendererChoice(new URLSearchParams(location.search).get('renderer'), preference(storageKey));
 // Consume the recovery flag once. An ordinary refresh should retry the user's
 // preferred device, even if the previous attempt failed during shader warmup.
 const fallback = history.state?.gpuRecovery ?? null;
@@ -29,7 +30,7 @@ selector.value = requested;
 selector.onchange = () => {
   const url = launchURL();
   url.searchParams.set('renderer', selector.value);
-  localStorage.setItem(storageKey, selector.value);
+  remember(storageKey, selector.value);
   location.assign(url);
 };
 

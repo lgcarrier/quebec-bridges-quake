@@ -9,8 +9,25 @@
 <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
+<section id="loading" aria-labelledby="load-title">
+  <img src="./assets/crepuscule.webp" alt="" fetchpriority="high">
+  <div class="load-heading">
+    <div class="load-place" data-i="place">Lévis · 16 h 17</div>
+    <div id="load-title" data-i="title">Les Ponts</div>
+    <svg class="seismogram" viewBox="0 0 600 68" aria-hidden="true">
+      <path id="trace" d="M0 34H71l8 -1 3 3 5 -2h27l3 1 3 -3 4 3 4 -1h33l5 -2 2 4 3 -2h18l6 -1 4 4 3 -9 3 13 4 -10 5 5 4 -3 5 1h15l5 -2 3 4 3 -5 3 8 4 -6 4 2 5 -2 3 3 3 -12 3 17 2 -9 4 5 3 -18 2 32 3 -22 2 7 3 -26 3 49 3 -36 2 20 3 -40 3 61 3 -42 2 24 3 -33 3 39 3 -20 3 9 3 -14 4 12 3 -9 3 5 3 -2 3 2 4 -9 3 14 3 -8 3 4 4 -2 5 1 5 -2 6 1 4 -4 3 8 4 -5 3 2 5 -1 4 1 7 -1h20l4 -1 3 2 4 -2 5 1h16l4 -1 3 2 3 -1H600"/>
+      <use href="#trace"/>
+    </svg>
+  </div>
+  <div class="load-status">
+    <div class="load-caption"><span id="load-label" role="status" data-i="loading">Chargement…</span><span id="load-value" aria-hidden="true"></span></div>
+    <div id="load-track" role="progressbar" aria-labelledby="load-label"><div></div></div>
+    <button id="b-reload" class="ghost" data-i="reload" hidden>Recharger</button>
+  </div>
+</section>
 <canvas id="c"></canvas>
 <div id="hud" class="hidden">
+  <div id="broadcast"><i aria-hidden="true"></i><span data-i="station">Vigie 91,3 FM</span></div>
   <div id="radio-subtitle"></div>
   <div id="hud-top">
     <div id="msg"></div>
@@ -56,11 +73,13 @@
     <div class="tr"><button data-k="brake" class="brk">⏷</button><button data-k="gas" class="gas">⏶</button></div>
   </div>
 </div>
-<main id="title" class="panel">
+<main id="title" class="panel hidden" inert>
   <div class="card">
-    <div class="kicker"><span data-i="kicker">Lévis → Québec</span> <span class="temp">−14 °C</span></div>
+    <div class="kicker"><span data-i="kicker">Lévis → Québec</span> <span class="temp">−14 °C</span>
+      <button id="b-lang" class="ghost">English</button>
+    </div>
     <h1 data-i="title">Les Ponts</h1>
-    <p class="lead" data-i="lead">Rejoins la rive nord avant que le pont s’effondre.</p>
+    <p class="lead" id="start-hint">Écoute Vigie 91,3 FM. Au signal, prends le volant.</p>
     <fieldset class="routes">
       <legend class="sr" data-i="route">Choisis ton pont</legend>
       <label>
@@ -93,15 +112,13 @@
       <span id="graphics-active" role="status"></span>
     </div>
     <div class="btns">
-      <button id="b-play" class="primary" data-i="play" disabled>Jouer</button>
-      <button id="b-intro" class="ghost" data-i="withIntro" disabled>Avec l’intro</button>
-      <button id="b-lang" class="ghost">English</button>
-      <div id="loading" role="status" data-i="loading">Chargement des ponts…</div>
+      <button id="b-play" class="primary" disabled>Jouer</button>
+      <button id="b-intro" class="ghost" data-i="replay" hidden disabled>Revoir l’intro</button>
     </div>
     <div class="meta">
       <div class="keyboard">
         <kbd>WASD</kbd> <span data-i="k_drive">Conduire</span>
-        <kbd>Q</kbd> <span data-i="k_radio">Radio</span>
+        <kbd class="tune">Q</kbd> <span class="tune" data-i="k_radio">Radio</span>
         <kbd>T</kbd> <span data-i="k_train">Vue du train</span>
         <kbd data-i="k_esc">Échap</kbd> <span data-i="k_help">Menu</span>
       </div>
@@ -146,8 +163,9 @@
       <ul class="keys">
         <li><kbd>WASD / ←↑↓→</kbd><span data-i="k_drive"></span></li>
         <li><kbd data-i="k_space"></kbd><span data-i="k_hand"></span></li>
-        <li><kbd>Q</kbd><span data-i="k_radio"></span> <small data-i="k_hold"></small></li>
+        <li class="tune"><kbd>Q</kbd><span data-i="k_radio"></span> <small data-i="k_hold"></small></li>
         <li><kbd>C</kbd><span data-i="k_cam"></span></li>
+        <li><kbd>P</kbd><span data-i="k_pedals"></span> <small data-i="k_hold"></small></li>
         <li><kbd>T</kbd><span data-i="k_train"></span></li>
         <li><kbd>B</kbd><span data-i="k_back"></span> <small data-i="k_hold"></small></li>
         <li><kbd>V</kbd><span data-i="k_other"></span> <small data-i="k_hold"></small></li>
@@ -158,7 +176,7 @@
         <li><kbd>⇧ R</kbd><span data-i="replay"></span></li>
       </ul>
     </section>
-    <p class="mobile-hint" data-i="cameraHint"></p>
+    <p class="mobile-hint"><span data-i="cameraHint"></span> <span class="tune" data-i="tuneHint"></span></p>
   </div>
 </dialog>
 <div id="end" class="panel hidden">
