@@ -563,7 +563,7 @@ addEventListener('keydown', (e) => {
   }
   if (paused) return;
   if (!started) {
-    if (e.code==='Enter' && !e.repeat && !e.target.matches?.('button, select, summary') && !$('b-play').disabled) {
+    if (e.code==='Enter' && !e.repeat && !e.target.matches?.('a, button, select, summary') && !$('b-play').disabled) {
       e.preventDefault(); startGame();
     }
     return;

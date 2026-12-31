@@ -72,7 +72,7 @@ body.touch #hud-left{bottom:auto;top:70px;left:14px;padding:10px 14px;min-width:
 
 /* In-game overlays. Keep the active bridge and the skyline in view. */
 button{font:inherit;cursor:pointer;border:0;color:var(--fg)}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #b-mute[aria-pressed=true] .muted,#b-mute[aria-pressed=false] .audible{display:none}
 #hud-right .pill{display:flex;align-items:center;gap:6px;justify-content:center}
@@ -171,6 +171,10 @@ summary{cursor:pointer;padding:6px 0}
 details[open]{width:100%}
 details p{margin:5px 0;font-size:13px;line-height:1.4;max-width:430px}
 .credit{color:#bfc4ca}
+#title footer{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin-top:8px;
+  border-top:1px solid #ffffff35;padding-top:6px;color:#d4d9de;font-size:13px;line-height:1.5}
+#title footer a{padding-block:5px;color:var(--acc);text-underline-offset:3px}
+#title footer a:hover{color:#ffcb81}
 kbd{display:inline-block;font:600 12px/1.3 system-ui;text-align:center;background:#f5f5ff13;
   border:1px solid #ffffff48;border-bottom-width:2px;border-radius:4px;min-width:24px;color:#f4f4f3;padding:3px 5px}
 #pause::backdrop{background:#080b1340}
