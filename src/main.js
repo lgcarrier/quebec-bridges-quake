@@ -70,8 +70,6 @@ function translatePage() {
   document.title = lang === 'fr' ? 'Les Ponts — séisme fictif' : 'The Bridges — a fictional earthquake';
   if ($('route-jc')) showCrossing(route,lang);
   if(region) {
-    const place=document.querySelector('[data-i=place]');
-    if(place) place.textContent=region.from+(lang==='fr'?' · 16 h 17':' · 4:17 PM');
     document.querySelector('[data-i=cameraHint]').textContent=lang==='fr'?'Glisse vers le haut pour voir les pédales. Touche la caméra pour changer de vue.':'Drag up to see the pedals. Tap the camera to change views.';
     document.querySelector('[data-i=dist]').textContent=region.to;
   }
