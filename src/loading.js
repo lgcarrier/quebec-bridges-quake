@@ -1,6 +1,15 @@
+import { REGIONS } from './sim/regions.js';
+
 const screen = document.getElementById('loading');
 const track = document.getElementById('load-track');
 const value = document.getElementById('load-value');
+
+// Still frames from the same rendered scenes as the live menu. Only
+// request the selected bridge, including direct links and renderer reloads.
+export function loadingArt(route) {
+  return REGIONS[route] ? 'assets/crossings/'+route+'.jpg' : 'assets/crepuscule.webp';
+}
+screen.querySelector('img').src=loadingArt(new URLSearchParams(location.search).get('bridge'));
 
 // Weight the actual loading stages, including scene construction and shader
 // compilation. Never run a timer up to 100 while a request is still pending.

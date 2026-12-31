@@ -1,3 +1,4 @@
+import { overhead } from './bridgeStations.js';
 // All marks belong to the inclined pane, behind the mirror and impact
 // decals. No screen overlays on the other cameras.
 import * as THREE from 'three';
@@ -143,7 +144,8 @@ export function winterGlass(root){
       project(x,z); prevX=x; prevZ=z;
     }
     const s=S.car.s;
-    const shade=S.route==='qb'&&Math.abs(s)<426.9 ? .38+.38*THREE.MathUtils.smoothstep(Math.cos(s*.37),-.4,.38) : 1;
+    const roof=overhead[S.route];
+    const shade=roof&&Math.abs(s-roof[0])<roof[1] ? .38+.38*THREE.MathUtils.smoothstep(Math.cos(s*.37),-.4,.38) : 1;
     dash.material.opacity=.061*shade;
     deposit.material.opacity=.56*windshieldDust(S);
     deposit.visible=deposit.material.opacity>.006;

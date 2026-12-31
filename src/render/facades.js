@@ -12,7 +12,7 @@ export function facadeBays(length, style) {
 // layer has its own mip chain, including the average of all 64 rooms when
 // a block is only a few pixels wide. These are linear contributions, not
 // a colour photo: wall albedo scale, glazing, neutral trim, indoor light.
-function facadePanels() {
+export function facadePanels() {
   const size = 256, layers = 12;
   const pixels = new Uint8Array(size * size * layers * 4);
   let seed = 4093;
@@ -148,8 +148,7 @@ function facadePanels() {
   return map;
 }
 
-export function buildingMat() {
-  const panels = facadePanels();
+export function buildingMat(panels=facadePanels()) {
   if (gpu) return gpu.buildingMaterial(panels);
   const m = new THREE.MeshStandardMaterial({ vertexColors: true });
   m.onBeforeCompile = (sh) => {

@@ -15,7 +15,8 @@ let browser;
 function meterAudio() {
   const connect = AudioNode.prototype.connect;
   AudioNode.prototype.connect = function (target, ...rest) {
-    if (target === this.context.destination || this instanceof MediaElementAudioSourceNode) {
+    const report = this instanceof AudioBufferSourceNode && [24, 30].some(d => Math.abs(this.buffer?.duration - d) < .1);
+    if (report || target === this.context.destination || this instanceof MediaElementAudioSourceNode) {
       const analyser = this.context.createAnalyser();
       const data = new Float32Array(analyser.fftSize);
       connect.call(this, analyser);
@@ -26,7 +27,9 @@ function meterAudio() {
       if (this instanceof MediaElementAudioSourceNode) {
         window.radioPeak = peak;
         window.tuner = this.mediaElement;
-      } else window.mixPeak = peak;
+        window.studio = target;
+      } else if (report) window.trafficPeak = peak;
+      else window.mixPeak = peak;
     }
     return connect.call(this, target, ...rest);
   };
@@ -51,12 +54,12 @@ async function openGame(mobile = false) {
   return page;
 }
 
-async function playing(page, id, buffered = false) {
+async function playing(page, id, buffered = false, programme = id) {
   await page.waitForFunction(id => {
     const r = GAME.radio;
     return !r.open && r.id === id && r.status === 'playing' &&
       window.tuner && !tuner.paused && !tuner.seeking && radioPeak() > 0.001 &&
-      Math.abs(tuner.currentTime - GAME.S.time) < 0.35 &&
+      Math.abs(tuner.currentTime - (tuner.loop ? GAME.S.time % 125 : GAME.S.time)) < 0.35 &&
       Math.abs(tuner.currentTime - r.position) < 0.1;
   }, id, { timeout: 15000 }).catch(async error => {
     console.error('Expected playback on', id, await page.evaluate(() => ({
@@ -71,7 +74,7 @@ async function playing(page, id, buffered = false) {
   }));
   assert(sample.duration >= T_HANDOFF + TIME_LIMIT, id + ' covers the full drive');
   if (buffered) assert.match(sample.source, /^blob:/, 'local copy allows seeking without HTTP ranges');
-  else assert(sample.source.endsWith('/' + id + '.mp3'), 'tuned the expected station');
+  else assert(sample.source.endsWith('/' + programme + '.mp3'), 'tuned the expected station');
   console.log(id, sample.phase, 'game', sample.time.toFixed(2), 'radio', sample.position.toFixed(2));
   return sample;
 }
@@ -114,8 +117,10 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('ponts.introSeen')), '1');
   const info = await playing(page, 'info');
   assert(info.position >= T_HANDOFF - 0.35);
+  await page.waitForFunction(() => window.trafficPeak?.() > .01 && studio.gain.value < .01);
   const streams = new Set([info.source]);
   await page.waitForSelector('#radio-subtitle:text("les deux ponts")');
+  await page.waitForFunction(() => studio.gain.value > .99);
   await playing(page, 'info');
   await shot(page, 'report');
 
@@ -240,6 +245,29 @@ try {
   await full.keyboard.press('Escape');
   await playing(full, 'talk', true);
   await full.close();
+
+  // Both Strait shows continue past the point where music starts looping.
+  const long = await browser.newPage({ viewport: { width: 960, height: 540 } });
+  long.on('pageerror', e => errors.push(e.message));
+  await long.addInitScript(meterAudio);
+  await long.addInitScript(() => localStorage.setItem('ponts.introSeen', '1'));
+  await load(long,'&bridge=cf');
+  await long.click('#b-play');
+  const strait = await playing(long,'info',false,'cf');
+  assert(strait.duration >= await long.evaluate(()=>GAME.S.limitAt));
+  await long.waitForFunction(() => window.trafficPeak?.() > .01 && studio.gain.value < .01);
+  await long.evaluate(()=>GAME.skipTo(130,'keys'));
+  assert((await playing(long,'info',false,'cf')).position >= 129.65);
+  await long.click('#b-radio');
+  await long.click(sector('talk'));
+  assert((await playing(long,'talk',false,'relais-cf')).position >= 129.65);
+  await long.click('#b-radio');
+  await long.click(sector('synth'));
+  await playing(long,'synth');
+  await long.keyboard.press('Escape');
+  await long.keyboard.press('Escape');
+  await playing(long,'synth');
+  await long.close();
   assert.deepEqual(errors, []);
   console.log('Radio audio, sync, wheel, settings and touch passed');
 } finally {

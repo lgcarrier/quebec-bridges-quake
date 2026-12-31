@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { shoreBuildings, serviceLot } from './shoreDetails.js';
 import { neighbourhoods } from './shoreCover.js';
-import { buildingMat } from './facades.js';
+import { buildingMat, facadePanels } from './facades.js';
 import { districtMesh } from './districts.js';
 import { addLandmarks } from './landmarks.js';
 import { gpu } from './backend.js';
@@ -43,7 +43,8 @@ export async function buildCity(hf, world, quality, onRoad, sunVis, landmap) {
   const [bBuf, sBuf, tBuf, lBuf, crowns] = await Promise.all([
     ...['buildings', 'skyline', 'trees', 'lamps'].map(n => inflate('data/' + n + '.bin')), loadCanopies(),
   ]);
-  const mat = buildingMat();
+  const panels=facadePanels(), mat=buildingMat(panels);
+  group.userData.disposables=[panels,landmap,sunVis,...crowns];
   const blds = parseBuildings(bBuf, 4, false);
   const sky = parseBuildings(sBuf, 1, false).concat(oldTown());
   addLandmarks(blds, sky, hf);

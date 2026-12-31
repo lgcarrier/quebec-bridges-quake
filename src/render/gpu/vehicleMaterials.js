@@ -188,21 +188,23 @@ const bridgeLamp=wgslFn(lampLookup(true));
 const swayLamp=wgslFn(lampSway(true));
 const reflectedBridge = wgslFn(`
 fn reflectedBridge(rgb: vec3f, world: vec3f, eye: vec3f, n: vec3f, height: f32,
-    part: f32, amount: f32, pl: vec4f, qb: vec4f, lighting: vec3f) -> vec3f {
+    part: f32, amount: f32, pl: vec4f, qb: vec4f, lighting: vec3f, section: vec4f) -> vec3f {
   let id = i32(part+.5);
   let view = normalize(world-eye);
   let ray = reflect(view,n);
-  let truss = dot(pl.zw,world.xz-pl.xy)>100.;
-  let bridge = select(pl,qb,truss);
+  let regional = section.x>0.;
+  let truss = !regional && dot(pl.zw,world.xz-pl.xy)>100.;
+  let bridge = select(select(pl,qb,truss),vec4f(0.,0.,1.,0.),regional);
   let axes = mat2x2f(bridge.z,bridge.w,bridge.w,-bridge.z);
   let car = axes*(world.xz-bridge.xy);
   let r = axes*ray.xz;
-  let crossing = (14.-sign(r.x)*car.x)/max(.08,abs(r.x));
+  let rail=select(14.,select(13.45,-section.y,r.x<0.),regional);
+  let crossing = (rail-sign(r.x)*car.x)/max(.08,abs(r.x));
   let y = height+ray.y*crossing;
   let z = car.y+r.y*crossing;
   let aa = 1.-smoothstep(.13,1.9,fwidth(z));
   let upY=max(.08,ray.y);
-  let light=car+r*(select(11.05,6.28,truss)-height)/upY;
+  let light=car+r*(select(select(11.05,6.28,truss),section.x,regional)-height)/upY;
   let lampAA=1.-smoothstep(.44,2.51,fwidth(light.y));
   var color = rgb;
   if (id==0 || id==1 || id==3 || id==7 || id==13 || id==21 || id==33) {
@@ -222,10 +224,12 @@ fn reflectedBridge(rgb: vec3f, world: vec3f, eye: vec3f, n: vec3f, height: f32,
     let sag = 2.6+70.*pow(clamp(abs(z)/333.75,0.,1.),2.);
     let mainLine = (1.-smoothstep(.16,.58,abs(y-sag)))*aa;
     silhouette = max(silhouette,mainLine*.82);
-    if (truss) {
+    let extent=select(426.9,section.w,regional);
+    if(regional) {silhouette=.54*guard;}
+    if (truss || (regional && extent>0.)) {
       let lattice = abs(fract((z+8.5)/17.)*17.-8.5);
       let inclined = abs(fract((z+.61*y+8.5)/17.)*17.-8.5);
-      silhouette=max(.54*guard,max(.85*(1.-smoothstep(.43,.9,lattice)),.71*(1.-smoothstep(.18,.6,inclined)))*aa*step(abs(z),426.9));
+      silhouette=max(.54*guard,max(.85*(1.-smoothstep(.43,.9,lattice)),.71*(1.-smoothstep(.18,.6,inclined)))*aa*step(abs(z-section.z),extent));
     }
     color *= 1.-k*silhouette;
     color += vec3f(.49,.424,.36)*k*fresnel*(metal*.91+horizon*.64);
@@ -233,17 +237,24 @@ fn reflectedBridge(rgb: vec3f, world: vec3f, eye: vec3f, n: vec3f, height: f32,
     let tint = mix(vec3f(.446,.352,.233),vec3f(.17,.227,.312),smoothstep(.048,.49,ray.y));
     color += tint*sky*amount*fresnel*(1.-mask*silhouette)*(.353+.181*amount);
     var lamp=bridgeLamp(light.y,light.x,0.,truss,lighting.x);
+    if(regional) {
+      let coast=section.x>10. && section.y>0.;
+      let pitch=select(48.,96.,coast);
+      lamp.z=floor(light.y/pitch+.5)*pitch;
+      lamp.x=select(11.6,section.y+1.85,light.x<0.);
+      lamp.w=select(1.,0.,coast && light.x<0.);
+    }
     if(lighting.z>0. && lamp.w>0. && abs(light.y-lamp.z)<1.15){
       lamp.x+=lampSway(lamp.z,truss,lighting.y,lighting.z);
     }
     let glint=(1.-smoothstep(.12,1.15,length(light-lamp.xz)))*lamp.w;
     let fade=amount*smoothstep(.08,.31,ray.y)*lampAA;
     color+=vec3f(1.12,.782,.468)*glint*fade*(.41+.66*fresnel);
-    if(truss) {
+    if(truss || (regional && extent>0.)) {
       let arch=car+r*(19.-height)/upY;
       let bars=abs(fract(vec3f(arch.y+8.5,arch.y+arch.x*.64,arch.y-arch.x*.64)/17.)*17.-8.5);
       let shade=1.-smoothstep(.19,.97,min(bars.x,min(bars.y,bars.z)+.29));
-      color*=1.-.61*fade*shade*(1.-smoothstep(11.,14.,abs(arch.x)))*step(abs(arch.y),426.9);
+      color*=1.-.61*fade*shade*(1.-smoothstep(11.,14.,abs(arch.x)))*step(abs(arch.y-section.z),extent);
     }
   }
   if (id==0 || id==7 || id==2 || id==3 || id==10 || id==12 || id==13 || id==21) {
@@ -258,7 +269,7 @@ function reflection(rgb, part, amount) {
   const live = getter=>uniform(0).onRenderUpdate(getter);
   const lighting=vec3(live(()=>lampFeed.failure.value),live(()=>deckUniforms.uDTime.value),live(()=>deckUniforms.uQuake.value));
   return reflectedBridge(rgb, positionWorld, cameraPosition, normalWorld, positionGeometry.y,
-    part, amount, frame(WORLD.pl), frame(WORLD.qb), lighting);
+    part, amount, frame(WORLD.pl), frame(WORLD.qb), lighting, uniform(lampFeed.section.value));
 }
 
 const flat = node => varying(node).setInterpolation('flat');

@@ -1,7 +1,8 @@
+import { REGIONS } from './src/sim/regions.js';
 import { defineConfig } from 'vite';
 import { createSim, stepSim } from './src/sim/sim.js';
 
-// Compile the two starting grids from the actual drive to the handoff.
+// Compile the starting grids from the actual drive to the handoff.
 // Replays still run the complete intro. Normal starts clone the snapshots
 // immediately, even on a phone. No hidden fast-forward after pressing Play.
 function startingGrids() {
@@ -14,7 +15,7 @@ function startingGrids() {
       if (source !== '\0' + id) return;
       if (cached) return cached;
       const grids = {};
-      for (const route of ['pl','qb']) {
+      for (const route of ['pl','qb',...Object.keys(REGIONS)]) {
         const state = createSim({route});
         while (state.autopilot) stepSim(state,{});
         state.events = [];

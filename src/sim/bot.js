@@ -1,3 +1,4 @@
+import { REGIONS } from './regions.js';
 // Automated drives supply only steering and pedals to the normal vehicle.
 // The escape driver reads the same road warning data as the optional HUD.
 import { LANES_N, DT, PL } from './constants.js';
@@ -33,6 +34,7 @@ function plan(bot, S) {
     const road = roadWarning(S);
     let best = -Infinity, aim = bot.target;
     for (let i = 0; i < 3; i++) {
+      if (REGIONS[S.route] && !REGIONS[S.route].lanes.includes(i)) continue;
       if (S.route === 'qb' && i === 0) continue;
       if (road && road.mask & (1 << i)) continue;
       const t = LANES_N[i];

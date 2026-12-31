@@ -1,3 +1,4 @@
+import { narrowRoad } from '../sim/regions.js';
 // Absolute-age debris fields stay attached to the same break on retry, seek,
 // slow hardware and the second bridge. Only S.shards can strike the windshield.
 import * as THREE from 'three';
@@ -259,7 +260,7 @@ export class DeckBurst {
     }
     const r = S.rear;
     if (r && r.front >= r.start) {
-      const x = S.route === 'qb' ? .6 : -12.9;
+      const x = narrowRoad(S.route) ? .6 : -12.9;
       const end = Math.min(r.end, r.front);
       for (let s = r.start + 12 * Math.max(0,Math.floor((r.front - r.start - 6.25 * r.speed) / 12)); s < end; s += 12) {
         this.burst(s,x,12,13 - x,time - (r.front - s) / r.speed,s,true);

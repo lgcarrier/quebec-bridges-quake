@@ -1,3 +1,4 @@
+import { REGIONS, leftEdge, regionCuts, regionTraffic, twoWay } from './regions.js';
 // Deterministic game simulation: SUV physics, traffic, hazards and rules. Pure data, fixed 120 Hz step.
 import { DT, PL, LANES_N, LANES_S, BARRIER_IN, BARRIER_OUT, T_QUAKE, T_HANDOFF, TIME_LIMIT, START_S, WIN_S,
   deckBaseY, quakeIntensity, QB_ROAD, roadDisp, roadHeight } from './constants.js';
@@ -20,7 +21,7 @@ export const PAINTS = [0xe9ecef, 0x1b1d22, 0x6f747b, 0xb9bec4, 0x23324f, 0x7a1f2
 
 // Hazard layout (deck coordinates). Northbound lanes occupy t in [0.6, 13.2].
 export function makeHazards(route) {
-  const gaps = (route === 'qb' ? quebecGaps() : [ // rectangles snap to the deck panel grid (4 m along s, column edges in src/render/pl.js)
+  const gaps = (REGIONS[route] ? regionCuts(REGIONS[route]) : route === 'qb' ? quebecGaps() : [ // rectangles snap to the deck panel grid (4 m along s, column edges in src/render/pl.js)
     { s0: -232, s1: -220, t0: 8.35, t1: 14.6, trig: 'time', at: T_QUAKE + 3.0 },
     { s0: -40, s1: -28, t0: 0.0, t1: 7.9, trig: 'near', d: 142 },
     { s0: 148, s1: 164, t0: 6.1, t1: 14.6, trig: 'near', d: 142 },
@@ -33,7 +34,7 @@ export function makeHazards(route) {
     ...g, id: i, open: -1, warn: -1, stress: 0,
     lanes: LANES_N.reduce((mask, t, lane) => t + 1 > g.t0 && t - 1 < g.t1 ? mask | (1 << lane) : mask, 0),
   }));
-  if (route === 'qb') return { gaps, cables: [] };
+  if (route === 'qb' || REGIONS[route]) return { gaps, cables: [] };
   const h = PL.hanger, T = PL.tower;
   const hs = (k) => -T + k * h;
   const cables = [
@@ -111,16 +112,17 @@ function makeTraffic(r) {
 }
 
 export function createSim(opts = {}) {
-  const seed = opts.seed ?? 1970;
+  const spec = REGIONS[opts.route];
+  const seed = opts.seed ?? spec?.seed ?? 1970;
   const r = rng(seed);
-  const qb = opts.route === 'qb', route = qb ? 'qb' : 'pl';
+  const qb = opts.route === 'qb', route = spec?.id ?? (qb ? 'qb' : 'pl');
   const hz = makeHazards(route);
   const S = {
-    route, winS: qb ? QB_ROAD.finish : WIN_S, indicators: false, rear: cascade(route),
-    seed, time: 0, step: 0, phase: 'intro', reason: '', limitAt: T_HANDOFF + TIME_LIMIT, handoffAt: T_HANDOFF,
+    route, winS: spec?.finish ?? (qb ? QB_ROAD.finish : WIN_S), indicators: false, rear: cascade(route),
+    seed, time: 0, step: 0, phase: 'intro', reason: '', limitAt: T_HANDOFF + (spec?.limit ?? TIME_LIMIT), handoffAt: T_HANDOFF,
     autopilot: true, events: [],
-    car: createSUV(qb ? QB_ROAD.start : START_S, LANES_N[qb ? 2 : 1], route),
-    ai: qb ? quebecTraffic(r,TYPES,PAINTS) : makeTraffic(r), gaps: hz.gaps, cables: hz.cables,
+    car: createSUV(spec?.start ?? (qb ? QB_ROAD.start : START_S), LANES_N[qb ? 2 : 1], route),
+    ai: spec ? regionTraffic(spec,r,TYPES,PAINTS,LANES_N) : qb ? quebecTraffic(r,TYPES,PAINTS) : makeTraffic(r), gaps: hz.gaps, cables: hz.cables,
     stats: { escape: 0, hits: 0, nearMiss: 0, maxKmh: 0 },
   };
   return S;
@@ -162,7 +164,7 @@ function obstacleAhead(S, a, t, halfW) {
   let best = 1e9, bestV = 0;
   const dir = a.dir, hl = TYPES[a.type].len / 2;
   for (const b of strips[strip(t)]) {
-    if (b === a || b.dir !== dir && !b.crashed && S.route !== 'qb') continue;
+    if (b === a || b.dir !== dir && !b.crashed && !twoWay(S.route)) continue;
     if (Math.abs(b.t - t) > halfW + TYPES[b.type].wid / 2) continue;
     const d = (b.s - a.s) * dir - hl - TYPES[b.type].len / 2;
     if (d > -1 && d < best) { best = d; bestV = b.crashed ? 0 : b.v; }
@@ -213,9 +215,12 @@ function updateAI(S) {
     if (a.mode === 'panicStop') { vDes = 0; a.timer -= DT; a.hazard = 1; if (a.timer <= 0 && S.time > T_QUAKE + 4) { a.mode = 'flee'; a.v0 = 12 + a.plan * 9; } }
     if (a.mode === 'swerve') {
       a.timer -= DT; vDes = Math.max(0, a.v - 7 * DT);
-      const lim = a.dir > 0 ? [BARRIER_IN + ty.wid / 2 + 0.1, BARRIER_OUT - ty.wid / 2 - 0.1] : [-BARRIER_OUT + ty.wid / 2 + 0.1, -BARRIER_IN - ty.wid / 2 - 0.1];
+      const sameRoad = a.dir > 0 || twoWay(S.route);
+      const lo = sameRoad ? leftEdge(S.route) : -BARRIER_OUT;
+      const hi = sameRoad ? BARRIER_OUT : -BARRIER_IN;
+      const margin = ty.wid / 2 + .1;
       a.psi += a.swerveDir * 0.32 * DT * Math.min(1, a.v / 6);
-      a.t = Math.min(lim[1], Math.max(lim[0], a.t + Math.sin(a.psi) * a.v * DT * a.dir));
+      a.t = Math.min(hi-margin, Math.max(lo+margin, a.t + Math.sin(a.psi) * a.v * DT * a.dir));
       a.s += Math.cos(a.psi) * a.v * DT * a.dir; a.v = vDes; a.brake = 1; a.hazard = 1;
       if (a.v < 0.3 || a.timer <= 0) { a.crashed = true; a.mode = 'crashed'; a.v = 0; emit(S, 'bump', { s: a.s, t: a.t, k: 0.5 }); }
       continue;
@@ -235,9 +240,10 @@ function updateAI(S) {
     a.brake = acc < -0.6 ? Math.min(1, -acc / 4) : 0;
     // lane change when blocked
     if (quake && a.missed == null && gap < (lv === 0 ? 76 : 22) && S.time >= a.mergeAfter && (a.mode === 'flee' || a.mode === 'drive' || a.mode === 'panicStop' && a.timer < 0.5) && Math.abs(a.t - a.laneT) < 0.2) {
-      const lanes = S.route === 'qb' || a.dir > 0 ? LANES_N : LANES_S;
+      const spec = REGIONS[S.route];
+      const lanes = S.route === 'qb' || a.dir > 0 ? LANES_N : spec?.opposite ?? LANES_S;
       for (const dl of (a.plan > 0.5 ? [1, -1] : [-1, 1])) {
-        const nl = a.lane + dl; if (nl < 0 || nl > 2) continue;
+        const nl = a.lane + dl; if (nl < 0 || nl >= lanes.length || (spec && a.dir>0 && !spec.lanes.includes(nl))) continue;
         if (S.route === 'qb' && (a.dir < 0 ? nl > 1 : nl < 1)) continue;
         const save = a.t; const [g2] = obstacleAhead(S, a, lanes[nl], ty.wid / 2 + 0.3);
         let behindOk = true;
@@ -328,7 +334,7 @@ export function stepSim(S, input) {
     if (a.fell) continue;
     if (a.fall) { descend(S,a,emit); continue; }
     const gap = gapAt(S,a.s,a.t,.12);
-    if (gap || inCascade(S.rear,a.s)) startFall(S,a,gap,emit);
+    if (gap || (a.dir>0 || !['vi','hm'].includes(S.route)) && inCascade(S.rear,a.s)) startFall(S,a,gap,emit);
   }
   if (c.fall) {
     if (!c.fell) descend(S,c,emit);
@@ -360,8 +366,8 @@ export function stepSim(S, input) {
   c.scrape = Math.max(0, c.scrape - 6 * DT);
   let tmin = 1e9, tmax = -1e9;
   for (const sx of [-1, 1]) for (const sy2 of [-1, 1]) { const tt = A.t + A.ax[1] * A.hl * sx + A.ay[1] * A.hw * sy2; tmin = Math.min(tmin, tt); tmax = Math.max(tmax, tt); }
-  const onDeckStretch = c.s > -PL.anch - 300 && c.s < PL.anch + 300;
-  const lo = BARRIER_IN, hi = BARRIER_OUT + (onDeckStretch ? 0 : 1.2);
+  const onDeckStretch = REGIONS[S.route] || c.s > -PL.anch - 300 && c.s < PL.anch + 300;
+  const lo = leftEdge(S.route), hi = BARRIER_OUT + (onDeckStretch ? 0 : 1.2);
   for (const [pen, dir] of [[lo - tmin, 1], [tmax - hi, -1]]) {
     if (pen <= 0) continue;
     c.t += pen * dir;
@@ -461,7 +467,7 @@ export function stepSim(S, input) {
 function obstacleAheadCar(S, t, halfW) {
   const c = S.car; let best = 1e9, v = 0;
   for (const b of S.ai) {
-    if (b.fall || b.dir < 0 && S.route !== 'qb' && !b.crashed) continue;
+    if (b.fall || b.dir < 0 && !twoWay(S.route) && !b.crashed) continue;
     if (Math.abs(b.t - t) > halfW + TYPES[b.type].wid / 2) continue;
     const d = b.s - c.s - CAR.len / 2 - TYPES[b.type].len / 2;
     if (d > -1 && d < best) { best = d; v = b.v; }
@@ -474,7 +480,7 @@ export function clearAhead(S, t, halfW, horizon = 140, knowSchedule = true) {
   const c = S.car; let best = horizon; let kind = ''; let lead = 0;
   for (const b of S.ai) {
     const ty = TYPES[b.type];
-    if (b.fall || b.dir < 0 && S.route !== 'qb' && !b.crashed) continue;
+    if (b.fall || b.dir < 0 && !twoWay(S.route) && !b.crashed) continue;
     const bt0 = Math.min(b.t, b.laneT), bt1 = Math.max(b.t, b.laneT);
     if (t + halfW < bt0 - ty.wid / 2 - 0.2 || t - halfW > bt1 + ty.wid / 2 + 0.2) continue;
     const d = b.s - c.s - CAR.len / 2 - ty.len / 2;

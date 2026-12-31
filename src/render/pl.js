@@ -1,3 +1,5 @@
+import { regionPaint, steelGrate } from './roadPaint.js';
+import { overhead } from './bridgeStations.js';
 // Pont Pierre-Laporte: deck panels, stiffening truss, steel towers, main cables, hangers, lamps.
 // Built in the bridge-local frame: X = lateral t (east), Y = up, Z = -s (north = -Z).
 import * as THREE from 'three';
@@ -9,7 +11,7 @@ import { plowedShoulders } from './snowbanks.js';
 import { PL, DECK_HALF, QB_ROAD, deckBaseY } from '../sim/constants.js';
 import { patchDeckMaterial, deckDepthMaterial, deckUniforms, TOWER_GLSL } from './deckShader.js';
 import { gpu } from './backend.js';
-import { pierreLaporteLamps, lampLookup } from './bridgeLamps.js';
+import { pierreLaporteLamps, regionalLampLookup } from './bridgeLamps.js';
 
 export const COLS_E = [0, 2.25, 4.5, 6.1, 7.9, 8.35, 10.5, 12.6, 14.6];
 export const COLS = [...COLS_E.slice(1).map((v) => -v).reverse(), ...COLS_E];
@@ -293,8 +295,11 @@ export function buildPL(tex, opts = {}) {
 // Both roads share the same surface response and independently controlled
 // damage. The cantilever's road is narrower and uses its own deck motion.
 export function buildRoad(group,tex,opts,qb=false) {
-  const cols = qb ? [.05, ...COLS_E.slice(1,-1), 13.74] : COLS;
-  const height = qb ? () => 48 : deckBaseY;
+  const {spec}=opts;
+  const start=spec?.min ?? S_MIN, end=spec?.max ?? S_MAX;
+  const west=spec?.id==='jc' ? [-7.5,-3.4,.05] : [.05];
+  const cols = qb ? [...west, ...COLS_E.slice(1,-1), 13.74] : COLS;
+  const height = spec?.height ?? (qb ? () => 48 : deckBaseY);
   // ---------- road deck panels ----------
   {
     const P = [], N = [], UV = [], PAN = [], idx = [];
@@ -304,8 +309,8 @@ export function buildRoad(group,tex,opts,qb=false) {
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
     const SEG = 4;
-    for (let s = Math.floor(S_MIN / SEG) * SEG; s < S_MAX; s += SEG) {
-      const onDeck = Math.abs(s + SEG / 2) < PL.anch + 2;
+    for (let s = Math.floor(start / SEG) * SEG; s < end; s += SEG) {
+      const onDeck = Math.abs(s + SEG / 2) < (spec ? spec.half+8 : PL.anch+2);
       const y0 = height(s), y1 = height(s + SEG);
       for (let c = 0; c < cols.length - 1; c++) {
         const ta = cols[c], tb = cols[c + 1]; const pan = [s + SEG / 2, (ta + tb) / 2];
@@ -334,7 +339,7 @@ export function buildRoad(group,tex,opts,qb=false) {
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vDeck = vec2(dS, dT); vLoc = transformed; vTop = normal.y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
         varying vec2 vDeck; varying vec3 vLoc; varying float vTop; varying float vGapK; uniform vec3 uCamL; uniform float uLampFail; uniform vec4 uGapRect[8]; uniform float uGapOpen[8]; uniform float uFatigue[8];
-        ${lampLookup()}
+        ${regionalLampLookup(spec)}
         float h21(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
         float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -365,7 +370,7 @@ export function buildRoad(group,tex,opts,qb=false) {
         // outlines the wet tracks, while remelted snow collects at the curb.
         float rim = 1. - smoothstep(.03,.2,abs(path - .33 + .17*(brine-.5)));
         float salt = brine*brine * (1. - track*.94) * (.31 + .83*grit + .53*rim) * smoothstep(.12,.6,patches);
-        float curb = min(13.2-at, at-.6);
+        float curb = ${spec?.id==='jc' ? 'min(13.2-vDeck.y,vDeck.y+6.96)' : 'min(13.2-at,at-.6)'};
         float fringe = curb + .58*(patches-.5) + .38*(spray-.5) + .34*(grit-.5);
         float runout = at<6. ? .51 : 1.38;
         float slush = (1. - smoothstep(.055,runout,fringe)) * (.21 + 1.47*brine*brine);
@@ -395,6 +400,8 @@ export function buildRoad(group,tex,opts,qb=false) {
         yel=band(at,4.37,4.50,aa)+band(at,4.62,4.75,aa);
         dash=band(at,8.12,8.27,aa)*stripe;
         ` : ''}
+        ${spec ? regionPaint(spec.layout) : ''}
+        ${spec?.id==='vi'?steelGrate():''}
         float gMarkK = (yel + dash + edge) * wear;
         vec3 mark = yel > 0.0 ? vec3(0.78, 0.6, 0.12) : vec3(0.8, 0.8, 0.78);
         col = mix(col, mark, clamp(gMarkK, 0.0, 1.0) * (1.0 - clamp(slush, 0.0, 1.0) * 0.6));
@@ -464,7 +471,7 @@ export function buildRoad(group,tex,opts,qb=false) {
           for (int k = -1; k <= 1; k++) for (int side = -1; side <= 1; side += 2) {
             vec4 lamp=bridgeLamp(s,float(side),float(k),${qb},uLampFail);
             if(lamp.w==0. || abs(s-lamp.z)>lamp.y*2.68) continue;
-            vec3 Lv=vec3(lamp.x-vDeck.y+${qb ? (-QB_ROAD.offset).toFixed(1) : '0.'}, lamp.y, s-lamp.z);
+            vec3 Lv=vec3(lamp.x-vDeck.y+${qb && !spec ? (-QB_ROAD.offset).toFixed(1) : '0.'}, lamp.y, s-lamp.z);
             float d2 = dot(Lv, Lv); vec3 L = Lv * inversesqrt(d2);
             vec3 Hh = normalize(L + V); float nl = max(L.y, 0.0); float nh = max(dot(Nn, Hh), 0.0);
             float D = a2 / (3.14159 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
@@ -475,22 +482,23 @@ export function buildRoad(group,tex,opts,qb=false) {
             reflectedLight.directSpecular += Lc * cone * nl * D * F * 0.25 * (0.4 + gWet);
           }
         }`);
-      if (qb) {
+      const roof=overhead[spec?.id ?? (qb?'qb':'pl')];
+      if (roof) {
         // The overhead lattice obscures part of the sky, including in
         // reflections. Fade that shelter at the portals, in deck metres.
         sh.fragmentShader = sh.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
-          float skyView = mix(.76, 1., smoothstep(395., 427., abs(s)));
+          float skyView = mix(.76, 1., smoothstep(${(roof[1]-32).toFixed(1)}, ${roof[1].toFixed(1)}, abs(s-${roof[0].toFixed(1)})));
           reflectedLight.indirectDiffuse *= skyView;
           reflectedLight.indirectSpecular *= skyView;`);
       }
     };
-    roadExtra.key = 'road';
+    roadExtra.key = 'road'+(spec?.id ?? '');
     const road = patchDeckMaterial(m, { panel: true, qb, road: { ...opts, snow:tex.snow_02_diff } }, roadExtra);
     const mesh = new THREE.Mesh(g, road); mesh.receiveShadow = true; mesh.castShadow = true;
     mesh.customDepthMaterial = deckDepthMaterial({ panel: true, qb });
     mesh.frustumCulled = false;
     group.add(mesh);
   }
-  plowedShoulders(group, tex, height, qb, S_MIN, S_MAX);
-  roadBarriers(group,tex,qb,S_MIN,S_MAX);
+  plowedShoulders(group, tex, height, qb, start, end, spec);
+  roadBarriers(group,tex,qb,start,end,spec);
 }

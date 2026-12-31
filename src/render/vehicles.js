@@ -1,3 +1,4 @@
+import { narrowRoad } from '../sim/regions.js';
 // Near traffic shares the player's physical paint shader, with independently batched
 // tinted panes. The lower LODs keep the same dimensions, lights and collision centres.
 import * as T from 'three';
@@ -178,11 +179,12 @@ function bridgeReflection(shader) {
   const qb = WORLD.qb;
   shader.uniforms.uTruss = { value: new T.Vector4(qb.c[0],-qb.c[1],qb.u[1],qb.u[0]) };
   shader.uniforms.uLampFail = lampFeed.failure;
+  shader.uniforms.uSection = lampFeed.section;
   shader.uniforms.uDTime = deckUniforms.uDTime;
   shader.uniforms.uQuake = deckUniforms.uQuake;
   shader.uniforms.uBridge = { value: new T.Vector4(c[0], -c[1], u[1], u[0]) };
   shader.fragmentShader = shader.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
-    uniform vec4 uBridge, uTruss;
+    uniform vec4 uBridge, uTruss, uSection;
     uniform float uLampFail, uDTime, uQuake;
     ${lampLookup()}
     ${lampSway()}
@@ -192,13 +194,18 @@ function bridgeReflection(shader) {
       vec2 origin = cameraPosition.xz - (vec4(p,0.)*viewMatrix).xz - uBridge.xy;
       mat2 axes = mat2(uBridge.z, uBridge.w, uBridge.w, -uBridge.z);
       vec2 car = axes * origin;
-      bool truss=car.x>100.;
-      if(truss) {
+      bool regional=uSection.x>0.;
+      bool truss=!regional && car.x>100.;
+      if(regional){
+        axes=mat2(1.,0.,0.,-1.);
+        car=axes*(origin+uBridge.xy);
+      } else if(truss) {
         axes=mat2(uTruss.z,uTruss.w,uTruss.w,-uTruss.z);
         car=axes*(origin+uBridge.xy-uTruss.xy);
       }
       vec2 r = axes * ray.xz;
-      float distanceToRail = (14.-sign(r.x)*car.x)/max(.08,abs(r.x));
+      float rail=regional ? (r.x<0.?-uSection.y:13.45) : 14.;
+      float distanceToRail = (rail-sign(r.x)*car.x)/max(.08,abs(r.x));
       float y = height + ray.y * distanceToRail;
       float z = car.y + r.y * distanceToRail;
       float angular = smoothstep(.127,.482,abs(r.x));
@@ -221,10 +228,12 @@ function bridgeReflection(shader) {
       float sag = 2.6 + 70.*pow(clamp(abs(z)/333.75,0.,1.),2.);
       float mainLine = (1.-smoothstep(.16,.58,abs(y-sag)))*aa;
       silhouette = max(silhouette, mainLine*.82);
-      if (truss) {
+      float extent=regional ? uSection.w : 426.9;
+      if(regional) silhouette=.54*guard;
+      if (truss || (regional && extent>0.)) {
         float lattice=abs(mod(z+8.5,17.)-8.5);
         float inclined=abs(mod(z+.61*y+8.5,17.)-8.5);
-        silhouette=max(.54*guard,max(.85*(1.-smoothstep(.43,.9,lattice)),.71*(1.-smoothstep(.18,.6,inclined)))*aa*step(abs(z),426.9));
+        silhouette=max(.54*guard,max(.85*(1.-smoothstep(.43,.9,lattice)),.71*(1.-smoothstep(.18,.6,inclined)))*aa*step(abs(z-uSection.z),extent));
       }
       color *= 1.-k*silhouette;
       color += vec3(.49,.424,.36)*k*fresnel*(metal*.91+horizon*.64);
@@ -235,18 +244,25 @@ function bridgeReflection(shader) {
       // Project the upward ray onto the lamp row and, on the railway bridge,
       // the overhead lattice. Fade where the reflected footprint gets too large.
       float upY=max(.08,ray.y);
-      vec2 light=car+r*((truss?6.28:11.05)-height)/upY;
+      vec2 light=car+r*((regional?uSection.x:truss?6.28:11.05)-height)/upY;
       vec4 lamp=bridgeLamp(light.y,light.x,0.,truss,uLampFail);
+      if(regional) {
+        bool coast=uSection.x>10. && uSection.y>0.;
+        float pitch=coast ? 96. : 48.;
+        lamp.z=floor(light.y/pitch+.5)*pitch;
+        lamp.x=light.x<0. ? uSection.y+1.85 : 11.6;
+        lamp.w=coast && light.x<0. ? 0. : 1.;
+      }
       if(uQuake>0. && lamp.w>0. && abs(light.y-lamp.z)<1.15)
         lamp.x+=lampSway(lamp.z,truss,uDTime,uQuake);
       float glint=(1.-smoothstep(.12,1.15,length(light-lamp.xz)))*lamp.w;
       float fade=amount*smoothstep(.08,.31,ray.y)*(1.-smoothstep(.44,2.51,fwidth(light.y)));
       color+=vec3(1.12,.782,.468)*glint*fade*(.41+.66*fresnel);
-      if(truss) {
+      if(truss || (regional && extent>0.)) {
         vec2 arch=car+r*(19.-height)/upY;
         vec3 bars=abs(mod(vec3(arch.y+8.5,arch.y+arch.x*.64,arch.y-arch.x*.64),17.)-8.5);
         float shade=1.-smoothstep(.19,.97,min(bars.x,min(bars.y,bars.z)+.29));
-        color*=1.-.61*fade*shade*(1.-smoothstep(11.,14.,abs(arch.x)))*step(abs(arch.y),426.9);
+        color*=1.-.61*fade*shade*(1.-smoothstep(11.,14.,abs(arch.x)))*step(abs(arch.y-uSection.z),extent);
       }
       return color;
     }`);
@@ -548,7 +564,7 @@ export class VehicleSet {
     this.remoteFocus = remoteFocus;
     if (!gpu && this.route !== route) this.contact.material.needsUpdate = true;
     this.route = route;
-    this.contact.material.uniforms = route==='qb' ? qbUniforms : deckUniforms;
+    this.contact.material.uniforms = narrowRoad(route) ? qbUniforms : deckUniforms;
     this.s = s; this.time = time;
     for (const mesh of this.meshes) mesh.count = 0;
     this.contact.count = 0;

@@ -2,18 +2,35 @@
 
 **▶ Play: https://lgcarrier.github.io/quebec-bridges-quake/**
 
-A browser driving game set on two bridges between Lévis and Québec City during a **fictional** earthquake. Choose the Pont Pierre-Laporte or the Pont de Québec and drive north at sunset in January. Both crossings run at the same time. Traffic on the other bridge can lose the road under its wheels while you drive.
+A winter driving game set on eight bridges during a **fictional** earthquake. Choose Québec, Montréal, Trois-Rivières or Prince Edward Island. In Québec City both bridges run at the same time. Traffic on the other bridge can lose the road under its wheels while you drive. The six additional routes each load their own river or strait and both shores.
 
 The game opens with a view of the two bridges at dusk while the scene loads. Québec French is the default, with an English toggle on the bridge selection screen. The public build can lag behind this checkout. Run the local build below to inspect the current version.
 
 The Boréal SUV has an animated driver, a live gauge cluster, a schematic route display and functional mirrors. The driver wears fitted suede gloves. Each grip rolls around the curved rim while the wrist flexes and the elbow moves with the turn. Steering travel on screen is limited to about 64 degrees on either side of centre so both hands can stay on the rim. The traffic fleet uses three distance levels. Winter maintenance crews and pedestrians move on the protected service walks. The earthquake affects deck height under each tire, the driver's view and the traffic around you.
 
+## Crossings
+
+Choose **Explorer les rives / Explore both shores** to see the departure, the main span and the destination in the live scene. Press **Esc** or **Retour / Back** to return to the menu. Use the bridge parameter in a local URL such as `http://127.0.0.1:8240/?bridge=jc`.
+
+| Bridge | Parameter | Driving direction | Look for |
+|---|---|---|---|
+| Pierre-Laporte | `pl` | Lévis → Québec | Suspension cables, Chaudière valley |
+| Québec | `qb` | Lévis → Québec | Cantilever steelwork, freight train |
+| Jacques-Cartier | `jc` | Longueuil → Montréal | Île Sainte-Hélène pavilion, Biosphère, La Ronde |
+| Samuel-De Champlain | `ch` | Brossard → Montréal | Cable stays, seaway dike, REM, Île des Sœurs |
+| Victoria | `vi` | Saint-Lambert → Montréal | Grating, lock, freight yard and silos |
+| Honoré-Mercier | `hm` | Kahnawà:ke → LaSalle | Twin spans, adjacent railway lift bridge |
+| Laviolette | `lt` | Bécancour → Trois-Rivières | Tied arch, farm silos, Parc Laviolette |
+| Confédération | `cf` | Cap-Jourimain → Borden-Carleton | Ice shields, lighthouses, island toll plaza |
+
+Each drive starts on the approach and ends beyond the far abutment. The ramps and adjacent street networks are scenery. The new routes use straight, shortened axes. The modeled bridge sections measure 1,040 m in Montréal and Trois-Rivières and 2,800 m across the strait, plus the approaches. Span counts, lane widths, grades, landmarks and ramp connections are adapted for play. Victoria has a wider escape shoulder and the REM runs beside the continuous highway deck. The deck indicators include usable shoulders. A dash marks a position outside the escape lanes.
+
 ## How to play
 
-1. Select a bridge, then press **Jouer / Play**. On your first drive, the car drives itself while you listen to Vigie 91.3 FM. Take control at **Prends le volant! / Take the wheel!** After that, either bridge offers **Jouer sans l’intro / Skip intro** and **Revoir l’intro / Replay intro**.
+1. Select a bridge, then press **Jouer / Play**. On your first drive, the car drives itself while you listen to the local traffic station. Take control at **Prends le volant! / Take the wheel!** After that, every bridge offers **Jouer sans l’intro / Skip intro** and **Revoir l’intro / Replay intro**.
 2. Watch brake lights, dust and cracks in the road. Sections of the road also collapse behind you. Waiting in a queue too long can cost you the crossing.
 3. Press **Esc** to pause the world and audio. **Indicateurs du tablier / Bridge deck indicators** is off by default. Turning it on shows the distance to damaged pavement and a symbol per lane. A cross warns of a break. An arrow means the slab is intact, but there can still be traffic. Your browser remembers this setting.
-4. Reach the north shore before the last aftershock. You lose if the SUV falls, takes too much damage or runs out of time. Use the pause or result menu to change bridges.
+4. Reach the destination before the last aftershock. You lose if the SUV falls, takes too much damage or runs out of time. Use the pause or result menu to change bridges.
 
 ## Graphics
 
@@ -31,7 +48,7 @@ Both renderers use the same winter scene. Plowed snow follows the sections of pa
 
 Quality levels 2 and 3 combine multisampling with a two-frame temporal filter. The filter uses depth to align the previous view, limits blending on moving objects and discards its history on cuts, restarts and resolution changes. Level 1 skips the filter by default. Add `&taa=0` or `&taa=1` to override it for comparisons.
 
-The four bridge approaches are scenery. On the Québec side, the ramps climb past the Aquarium toward Sainte-Foy and boulevard Laurier. In Lévis they meet Route 132 and the Chaudière valley between Saint-Nicolas and Saint-Romuald. The playable decks retain their straight axes. Ramp tie-ins, grades, building heights and sign legends are approximate.
+On the Québec side, the ramps climb past the Aquarium toward Sainte-Foy and boulevard Laurier. In Lévis they meet Route 132 and the Chaudière valley between Saint-Nicolas and Saint-Romuald. Building heights and sign legends are approximate.
 
 ## Controls
 
@@ -45,9 +62,9 @@ The four bridge approaches are scenery. On the Québec side, the ramps climb pas
 | Change camera (driver, hood, chase, helicopter, train) | C | 🎥 button |
 | Look around or orbit the SUV in chase view | Hold and drag | Drag |
 | Look down at the pedals in driver view | Hold P or drag upward | Drag upward and hold |
-| Toggle the freight train camera | T | Cycle cameras |
+| Toggle the freight train camera in Québec or the panorama elsewhere | T | Cycle cameras |
 | Look behind the SUV | Hold B | — |
-| Follow traffic on the other bridge | Hold V | — |
+| Follow traffic on the other Québec bridge or see a side view elsewhere | Hold V | — |
 | Pause, resume or change settings | Esc | Menu button |
 | Hide or restore HUD | H | — |
 | Restart (from the opening until the first handoff, then directly at the wheel) | R | Restart in the pause menu or Retry on the result screen |
@@ -63,19 +80,28 @@ Brake early for stopped traffic. A short press makes a small correction. Hold a 
 
 ### FM radio
 
-The first drive starts with **Vigie** and unlocks tuning and direct starts when you take the wheel at 21.5 seconds. Leaving earlier keeps the full opening for your next attempt. The browser saves this milestone locally for both bridges. If storage is blocked, it lasts until the page reloads.
+The first drive starts with the local news station and unlocks tuning and direct starts when you take the wheel at 21.5 seconds. Leaving earlier keeps the full opening for your next attempt. The browser saves this milestone locally for all bridges. If storage is blocked, it lasts until the page reloads.
 
-Both spoken programmes are in Québec French. English captions are on by default in the English interface. The opening also shows captions if the sound is muted or the radio is unavailable. The hosts feel the quake in their studios at 15 seconds, get separate reports that both bridges are collapsing, then react to aftershocks at 53 and 79 seconds. The shows are scripted fiction.
+The dial follows the selected bridge. A saved news or talk preset tunes to its regional counterpart. Music presets and the off setting carry over unchanged.
+
+| Area | Traffic and news | Second spoken station |
+|---|---|---|
+| Québec and Lévis | Vigie 91.3 · Marianne Roy | La Jasette 106.5 · Fred in Limoilou |
+| Greater Montréal | Métro 92.7 · Nadia | Relais 105.3 · Simon |
+| Trois-Rivières and Bécancour | Le Cap 90.9 · Luc | Relais 105.3 · Simon |
+| New Brunswick and Prince Edward Island | Marées 89.7 · Élise | Relais 105.3 · Simon |
+
+The local news includes a traffic check for your bridge during the opening drive and a live report when you take control, even on direct starts. The studios react to the quake at 15 seconds and aftershocks at 53 and 79 seconds. Later reports follow the actual deck failures, allowing time for the host to finish a sentence. The Strait has extended coverage through the final aftershock. These French broadcasts and station names are fictional. English captions are on by default in the English interface. The first opening also shows captions if the sound is muted or the signal is unavailable.
+
+The five music stations repeat on long drives.
 
 | FM | Station | Programme |
 |---|---|---|
-| 91.3 | Vigie | Traffic and news with Marianne Roy |
 | 93.7 | Roc | Hard rock · Acier trempé |
 | 95.5 | Néon | Synthwave · Reflets sur le fleuve |
 | 98.1 | Rang | Country · La route des Érables |
 | 100.3 | Minuit | Jazz · Sous les remparts |
 | 103.9 | Bloc | Hip-hop · Basse-Ville |
-| 106.5 | La Jasette | Fred’s talk show from Limoilou |
 
 Opening the dial pauses the crossing and audio. Press **Esc** or tap **Annuler / Cancel** to keep your station. Tuning in joins the current moment in the programme. Choose the power symbol for engine and road sounds only. The pause menu has independent radio volume and optional radio captions in the interface language. Station, volume and caption settings persist locally.
 
@@ -85,11 +111,13 @@ Opening the dial pauses the crossing and audio. Press **Esc** or tap **Annuler /
 
 **Québec** has three road lanes and a single rail track. The left lane is southbound. The overhead signals show traffic direction, even when deck indicators are off. Start on the right, move into the centre as the right lane fails near the train, and watch for oncoming traffic swerving to avoid holes. The freight locomotive derails about 14.5 seconds after control begins. The train camera follows it and the trailing cars into the river. You still have to steer while looking around.
 
+**Jacques-Cartier** and **Confédération** have painted centre lines. The SUV can cross them and return. On Jacques-Cartier, two lanes carry oncoming traffic and three lead to Montréal. Confédération has one lane each way and a refuge shoulder. Amber down arrows mark oncoming lanes. On Samuel-De Champlain and Laviolette a concrete median blocks the crossing. Victoria and Honoré-Mercier carry opposing traffic on separate roadways.
+
 An opening grows as successive panels lose support. Their timing depends on motion and traffic. Dust and fragments come off the broken edges. A shard reaching the glass can leave a permanent chip or spreading crack for the rest of that run. Chips alone do not count as chassis damage. Debris cannot hold the SUV above a hole. A car that loses support tumbles through to the river or the land below.
 
 ## Disclaimer
 
-**This is fiction.** The earthquake and all damage shown are imaginary and are not based on any real event or real engineering assessment of either bridge. Nobody gets hurt in the game. Don't try any of this on a real road.
+**This is fiction.** The earthquake and all damage shown are imaginary and are not based on any real event or real engineering assessment of the bridges. Nobody gets hurt in the game. Don't try any of this on a real road.
 
 ## Credits and inspiration
 
@@ -99,6 +127,8 @@ Built by Louis-Guillaume Carrier-Bédard (@lgcarrier) with AI coding assistance.
 
 ## Data and asset attributions
 
+The regional models draw on descriptions of [Jacques-Cartier](https://www.jacquescartierchamplain.ca/fr/structures/pont-jacques-cartier/a-propos/), [Samuel-De Champlain](https://www.pontsamueldechamplain.ca/a-propos/presentation/), [Victoria](https://www.patrimoine-culturel.gouv.qc.ca/detail.do?id=190922&methode=consulter&type=bien), [Honoré-Mercier](https://www.quebec.ca/transports/infrastructures-projets/projets/projets-routiers/montreal/pont-honore-mercier), [Parc Laviolette](https://www.v3r.net/activites-et-loisirs/parcs/parc-laviolette), [Cape Jourimain](https://www.capejourimain.ca/heritage/lighthouse) and [the Confederation Bridge approaches](https://www.confederationbridge.com/getting-here/).
+
 - **Map data © OpenStreetMap contributors**, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. Buildings, roads, woods, rail lines and bridge axes in `public/data/` are derived from OpenStreetMap. The derived data in `public/data/` is also made available under the ODbL.
 - The OSM-derived coordinates in `src/render/approaches.js`, `chaudiere.js`, `landmarks.js`, `shoreDetails.js` and `pylons.js` are also available under ODbL 1.0. [Québec’s interchange plans](https://www.quebec.ca/transports/infrastructures-projets/projets/projets-routiers/capitale-nationale/echangeurs-nord-ponts-pierre-laporte-quebec-reconstruction-amenagement) and satellite views of [Sainte-Foy](https://www.google.com/maps/@46.7511,-71.2922,621m/data=!3m1!1e3) and [Lévis](https://www.google.com/maps/@46.73964,-71.2867,621m/data=!3m1!1e3) served as visual references. The game contains no satellite tiles.
 - **Elevation: Terrain Tiles on AWS** (Registry of Open Data on AWS, https://registry.opendata.aws/terrain-tiles/), originally produced by Mapzen. They are built from public sources, including the Canadian Digital Elevation Model (© Government of Canada, Natural Resources Canada, Open Government Licence – Canada), SRTM (NASA), GMTED2010 (USGS) and ETOPO1 (NOAA). See the full source list: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
@@ -107,7 +137,7 @@ Built by Louis-Guillaume Carrier-Bédard (@lgcarrier) with AI coding assistance.
 - **Driver** — The glove adapts the subdivision model from Overcast Rally to the Boréal wheel and winter sleeves. The baked mesh in `src/render/grip.bin` includes the five contact regions, panel colours, seams and occlusion. Run `python3 tools/bake_hand.py` with NumPy and SciPy only when changing the sculpt.
 - **Sound** — Original sound effects generated with OpenAI Sound. The three engine takes are trimmed, filtered and crossfaded into loops in `public/assets/motor/`. Web Audio mixes them using RPM, pedal load, shift timing and camera position. The horn, broken steel and concrete are spatialized samples in `public/assets/bridge/`. The road, wind, impacts and other cues use Web Audio.
 - **three.js** (MIT) for rendering.
-- **Radio** — Original instrumental music, fictional hosts and studio effects generated with OpenAI Sound. Each station has one 125-second programme in `public/assets/radio/`. A single media element streams the selected MP3 into the Web Audio mix. The playhead and `src/radioCaptions.js` use simulation seconds from the beginning of the intro. Keep the programme timings aligned with `src/sim/constants.js` when editing the scenario.
+- **Radio** — Original instrumental music, fictional hosts and studio effects generated with OpenAI Sound. A single media element streams the selected programme from `public/assets/radio/`. Web Audio decodes the active bridge’s short `traffic-*.mp3` once and switches from studio to reporter through the same volume control. Each report occupies a six-second block. `src/radioTraffic.js` uses the game clock and opening times from the simulation to select a block and its bilingual subtitles in `src/regionalCaptions.js`. The original Québec studio captions are in `src/radioCaptions.js`.
 
 ## Development
 
@@ -116,12 +146,15 @@ npm ci
 npm run dev            # http://127.0.0.1:8240
 npm run build          # static build in dist/
 npm run test:sim       # deterministic 120 Hz simulation tests (Node)
+npm run test:regions   # shore data, road clearance, six escapes and six losses
 node tests/shores.mjs  # baked land cover, skyline, bridge approaches and scenic traffic
 npm run test:renderers # mode selection, actual GPU backend and recovery
 npm run test:winter    # winter effects, damage, retries and temporal history on both renderers
 npm run test:browser   # smoke test with locally installed Google Chrome
 npm run test:radio     # decoded audio, timing, controls, settings and touch
+npm run test:radio:regions # eight crossings, local stations, captions and direct starts
 npm run test:drive     # both keyboard routes in the packaged game
+ROUTES=jc,ch,vi,hm,lt,cf npm run test:drive # regional keyboard replay
 npm run test:grip      # ten finger contacts and wrist flexion at 25 wheel angles
 npm run test:cabin     # dashboard clearance, screen sightlines and pedal contact (Node)
 npm run test:exterior  # fleet LODs, glass seams, wheel clearance and ground contact (Node)
@@ -140,13 +173,15 @@ ARGS='&renderer=webgl' node tests/inspect.mjs qa-out/gl 8241 driver:22,chase:33,
 ARGS='&renderer=webgpu' node tests/inspect.mjs qa-out/gpu 8241 driver:22,chase:33,drone:38,train:39,driver:46 1280 720 2
 node tests/frames.mjs qa-out/perf/pl-gl 8241 1600 900 pl webgl
 node tests/frames.mjs qa-out/perf/pl-gpu 8241 1600 900 pl webgpu
+npm run shots:regions -- qa-out/regions/gl 8241 webgl
+npm run shots:regions -- qa-out/regions/gpu 8241 webgpu
 ```
 
 The gameplay seed is 1970. Vite simulates the opening 21.5 seconds for each crossing at build time. Play and Retry clone those states. Restart the development server after changing the opening simulation so its cached snapshots refresh. Shift + R plays the entire sequence from the start.
 
 Static views seek via a scripted driver and use a seeded cosmetic random stream. Frame tests use wall-clock animation intervals. The keyboard replay uses controlled browser frame timestamps and normal key events from the opening to the result. It checks the game rules independently of rendering speed.
 
-`tools/` has the Python scripts that downloaded and baked the data. Raw downloads are not in the repository.
+`tools/` contains the data preparation scripts. Raw downloads are not in the repository. The regional files in `public/data/` are ready to use offline after checkout. Rebuild footprints and roads with `node tools/regional.mjs` and elevation with `node tools/regional.mjs --terrain` (Python 3, NumPy and Pillow). Each bank has its own projection onto the shortened route. The Montréal skyline uses a separate building extract. Where map coverage is sparse, the scenes include inferred heights and residential infill.
 
 The near land map is an opaque RGB data texture. Red stores roads, green stores built areas and blue stores woods. Storing a mask in alpha would erase independent channels during browser premultiplication. After rebaking, check the footprint centres in `src/render/landmarks.js` against the new data. They identify existing structures for added upper floors. The rendering code groups façades and roofs into district meshes, folds static neighbourhood shadows into the terrain sun mask and instances background cars separately from collision traffic.
 

@@ -1,3 +1,4 @@
+import { REGIONS,twoWay,deckIndicators } from '../sim/regions.js';
 // Dashboard LCDs are real surfaces inside the cabin. Draw static artwork once,
 // then refresh the two canvases independently at automotive display rates.
 import * as THREE from 'three';
@@ -62,7 +63,7 @@ function needle(g,x,amt) {
 // A north-up schematic keeps both bridges legible on the small screen.
 // Route and arrow share an axis so the car stays on the highlighted road.
 const routePoint=(k,qb)=>qb ? [478+139*k,73+354*k] : [407+128*k,100+325*k];
-function mapArt(qb) {
+function mapArt(qb,spec) {
   const {ctx:g,cvs}=lcd(1024,540);
   const river=g.createLinearGradient(0,150,0,450);
   river.addColorStop(0,'#1b465f');river.addColorStop(1,'#10344c');
@@ -92,8 +93,15 @@ function mapArt(qb) {
   const motorway=[[258,16],[310,69],routePoint(0,false),routePoint(1,false),[524,520],[668,549]];
   const highway=[[402,6],routePoint(0,true),routePoint(1,true),[758,552]];
   const route=qb?highway:motorway, other=qb?motorway:highway;
-  line(g,other,14,'#0f222d'); line(g,other,8,'#8f9391');
+  if(!spec) {line(g,other,14,'#0f222d'); line(g,other,8,'#8f9391');}
   line(g,route,24,'#092337'); line(g,route,15,'#55c5ff');
+  if(spec) {
+    text(g,spec.to.toUpperCase(),172,97,30,white,'center',650,315);
+    text(g,spec.from.toUpperCase(),287,500,29,white,'center',650,319);
+    text(g,spec.id==='cf'?'Détroit de Northumberland':'Fleuve Saint-Laurent',201,318,24,'#8bc4da','center',400,343);
+    field(g,378,158,86,41,10,'#1a578c');text(g,spec.road,421,180,25);
+    return cvs;
+  }
   field(g,34,80,182,54,14,'#111f2ac9');
   text(g,'QUÉBEC',125,108,30);
   text(g,'LÉVIS',317,508,27);
@@ -104,18 +112,22 @@ function mapArt(qb) {
 }
 
 // Report missing deck only. A line remains open even if another car is there.
-function laneStatus(g,x,y,width,mask,qb){
-  for(let lane=0;lane<3;lane++){
-    const gap=mask&(1<<lane), opposing=qb&&lane===0;
-    const tone=gap?'#ff7546':opposing?'#ffd89d':'#a1e8f3', l=(lane-1)*width;
+function laneStatus(g,x,y,width,mask,route){
+  const slots=deckIndicators[route];
+  width=Math.min(width,320/slots.length);
+  for(const [i,{bit,glyph}] of slots.entries()){
+    const gap=mask&bit, opposing=glyph==='↓';
+    const tone=gap?'#ff7546':opposing?'#ffd89d':'#a1e8f3', l=(i-(slots.length-1)*.5)*width;
     g.save();g.translate(x+l,y);g.scale(width/80,width/80);
     field(g,-35,-28,70,56,8,gap?'#582b22':opposing?'#543914':'#223947');
     if(gap){
       line(g,[[-14,-14],[14,14]],8,tone);line(g,[[-14,14],[14,-14]],8,tone);
+    }else if(glyph==='–'){
+      line(g,[[-13,0],[13,0]],6,'#95a3a9');
     }else{
       line(g,[[0,-16],[0,17]],7,tone);
-      if(!qb||lane!==0)line(g,[[-15,-3],[0,-17],[15,-3]],7,tone);
-      if(qb&&lane!==2)line(g,[[-15,3],[0,17],[15,3]],7,tone);
+      if(!opposing)line(g,[[-15,-3],[0,-17],[15,-3]],7,tone);
+      if(opposing||glyph==='↕')line(g,[[-15,3],[0,17],[15,3]],7,tone);
     }
     g.restore();
   }
@@ -136,6 +148,7 @@ function drawRadio(n, radio, fr) {
   const state=off?(fr?'Radio éteinte':'Radio off')
     :muted?(fr?'Son coupé':'Muted')
     :status==='unavailable'?(fr?'Signal perdu':'No signal')
+    :status==='ended'?(fr?'Fin de l’émission':'End of broadcast')
     :status==='loading'?(fr?'Chargement…':'Loading…'):'';
   const tone=live?bronze:'#b4c3cc';
   field(n,441,5,327,48,12,live?'#482b15':'#24323b');
@@ -160,7 +173,7 @@ export function instruments(){
   let tick=-1, navTick=-1, lang='', route, signs, station, status, muted, programme;
   function update(S, language, radio){
     const c=S.car, t=S.time, now=Math.floor(t*24), auto=S.autopilot;
-    const remaining=S.winS-c.s, qb=S.route==='qb';
+    const remaining=S.winS-c.s, qb=twoWay(S.route),spec=REGIONS[S.route];
     const speed=Math.round(Math.abs(c.vx)*3.6), dist=Math.max(0,Math.round(remaining));
     const fr=language==='fr', warning=S.indicators && S.phase==='control' && roadWarning(S);
     const refreshAll=lang!==language || route!==S.route || signs!==S.indicators;
@@ -174,7 +187,7 @@ export function instruments(){
       text(p,time,408,53,25);
       const gear=c.gear==='R'?'R':'D'+(c.gear||1);
       if(warning){
-        laneStatus(p,640,267,76,warning.mask,qb);
+        laneStatus(p,640,267,76,warning.mask,S.route);
         text(p,gear+'    '+warning.distance+' m',640,322,29,bronze);
       }else{
         text(p,gear,640,279,51);
@@ -187,23 +200,23 @@ export function instruments(){
     const refresh=Math.floor(t*5);
     if(refresh!==navTick || refreshAll || station!==radio?.id || status!==radio?.status
         || muted!==radio?.muted || programme!==radio?.title) {
-      const n=nav.ctx; n.drawImage(charts[S.route],0,0);
-      const k=THREE.MathUtils.clamp(remaining/(S.winS-(qb?QB_ROAD.start:START_S)),0,1);
+      const n=nav.ctx; charts[S.route] ??= mapArt(qb,spec); n.drawImage(charts[S.route],0,0);
+      const k=THREE.MathUtils.clamp(remaining/(S.winS-(spec?.start ?? (qb?QB_ROAD.start:START_S))),0,1);
       n.save(); n.translate(...routePoint(k,qb)); n.rotate(c.psi-.375);
       n.beginPath(); n.moveTo(0,-32); n.lineTo(23,21); n.lineTo(0,12); n.lineTo(-23,21); n.closePath();
       n.fillStyle='#37aeef'; n.fill(); n.lineWidth=5; n.strokeStyle='white'; n.stroke(); n.restore();
       field(n,0,0,1024,58,0,'#10151b');
-      text(n,(qb?'175':'A-73')+'  /  '+(fr?'NORD':'NORTH'),315,31,29,white,'center');
+      text(n,spec?spec.road+'  /  '+spec.to.toUpperCase():(qb?'175':'A-73')+'  /  '+(fr?'NORD':'NORTH'),315,31,29,white,'center');
       text(n,'−14 °C   5G   '+time,1000,31,24,white,'right');
       if(radio) drawRadio(n,radio,fr);
       station=radio?.id; status=radio?.status; muted=radio?.muted; programme=radio?.title;
       n.save(); n.translate(644,0);
       field(n,0,72,360,222,22,'#101924ef');
       if(warning){
-        laneStatus(n,180,124,99,warning.mask,qb);
+        laneStatus(n,180,124,99,warning.mask,S.route);
         text(n,(fr?'TABLIER':'DECK')+'   '+warning.distance+' m',180,201,36,bronze);
       }else{
-        text(n,fr?'RIVE NORD':'NORTH SHORE',45,120,29,ice,'left');
+        text(n,spec?spec.to.toUpperCase():(fr?'RIVE NORD':'NORTH SHORE'),45,120,29,ice,'left',600,285);
         text(n,dist+' m',43,182,50,white,'left');
       }
 

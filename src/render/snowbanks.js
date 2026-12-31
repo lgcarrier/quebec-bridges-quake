@@ -1,3 +1,4 @@
+import { regionMouths } from './bridgeStations.js';
 // Plowed snow follows the same 4 m panel centres as the running surface.
 // Duplicate the rows at each cut so a fallen section can't leave a white
 // ribbon across the hole. The inner ridge stays inside the slush band.
@@ -11,7 +12,7 @@ function noise(s) {
   return h - Math.floor(h);
 }
 
-export function plowedShoulders(parent, tex, height, qb, start, end) {
+export function plowedShoulders(parent, tex, height, qb, start, end, spec) {
   const mat = patchDeckMaterial(new THREE.MeshStandardMaterial({
     map: tex.snow_02_diff, normalMap: tex.snow_02_nor,
     normalScale: new THREE.Vector2(.92, .92), roughness: .9,
@@ -19,8 +20,8 @@ export function plowedShoulders(parent, tex, height, qb, start, end) {
   }), { panel:true, qb });
   const lines = [];
   for (const side of qb ? [1] : [-1, 1]) {
-    lines.push({ base:side * BARRIER_OUT, dir:-side, inner:false, mouths:rampMouths(qb,side) },
-      { base:side * BARRIER_IN, dir:side, inner:true, mouths:[] });
+    lines.push({ base:side * BARRIER_OUT, dir:-side, inner:false, mouths:spec ? regionMouths(spec,side) : rampMouths(qb,side) },
+      { base:spec?.id==='jc' ? -6.97 : side * BARRIER_IN, dir:side, inner:true, mouths:[] });
   }
   // From the wall towards the travelled way. Dark, granular slush at the
   // toe, brighter wind-packed snow on the crest and salt-grey plow cuts.
@@ -50,7 +51,7 @@ export function plowedShoulders(parent, tex, height, qb, start, end) {
             const c = shade*(.6+.48*grit+.14*chunk);
             const dirty = (1-shade)*.17;
             color.push(c*(.99+dirty),c,c*(1.08-dirty*1.8));
-            panel.push(s+2,Math.sign(base)*(inner ? (qb ? 1.15 : 1.125) : (qb ? 13.17 : 13.6)));
+            panel.push(s+2,Math.sign(base)*(inner ? (spec?.id==='jc'?5.45:qb?1.15:1.125) : (qb ? 13.17 : 13.6)));
             if (!i || j===stride-1) continue;
             const a=root+j-stride,b=a+1;
             if (dir>0) indices.push(a,b,a+stride,b,b+stride,a+stride);

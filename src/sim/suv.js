@@ -2,6 +2,7 @@
 // Body x points forward, y to the right. Positive pitch raises the nose,
 // positive roll raises the right sill, positive yaw turns right.
 import { DT, G, PL, roadDisp, roadHeight, quakeIntensity } from './constants.js';
+import { leftEdge } from './regions.js';
 
 export const CAR = {
   mass: 2050, a: 1.38, b: 1.47, len: 4.85, wid: 1.96, halfTrack: 0.8, radius: 0.38,
@@ -117,8 +118,8 @@ function drivetrain(c) {
 
 // Same slush bands and expansion joints as the deck material. Normal load
 // matters twice: an unloaded tire has less grip, an overloaded one less per N.
-function grip(s, t, loadRatio) {
-  const slush = clamp((t - 12) / 0.6, 0, 1) + clamp((0.95 - t) / 0.4, 0, 1);
+function grip(s, t, loadRatio, left) {
+  const slush = clamp((t - 12) / 0.6, 0, 1) + clamp((left + .35 - t) / 0.4, 0, 1);
   const joint = Math.min(Math.abs(Math.abs(s) - PL.anch), Math.abs(Math.abs(s) - PL.tower)) < 0.35;
   return CAR.mu * (1 - 0.4 * slush) * (joint ? 0.88 : 1) * clamp(1.07 - 0.07 * loadRatio, 0.84, 1.04);
 }
@@ -130,6 +131,7 @@ export function driveSUV(S, steer, gas, brake, hand, canReverse, emit) {
   const drive = drivetrain(c);
   const cs = Math.cos(c.psi), sn = Math.sin(c.psi);
   const I = quakeIntensity(S.time, S.limitAt);
+  const left = leftEdge(S.route);
   let normal = 0, nose = 0, bank = 0, fx = 0, fy = 0, yaw = 0, slip = 0, roadSpeed = 0;
   let frontLoad = 0;
 
@@ -160,7 +162,7 @@ export function driveSUV(S, steer, gas, brake, hand, canReverse, emit) {
     w.travel = clamp(travel, -0.13, 0.13);
     const damper = (speed > 0 ? 4750 : 5450) * clamp(speed, -5, 5);
     w.load = travel < -0.13 ? 0 : clamp(spring + damper, 0, 6 * w.restLoad);
-    w.mu = grip(w.s, w.t, w.load / w.restLoad);
+    w.mu = grip(w.s, w.t, w.load / w.restLoad, left);
     normal += w.load;
     if (w.x > 0) frontLoad += w.load;
     nose += w.load * w.x;

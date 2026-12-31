@@ -1,4 +1,4 @@
-/* The artwork is a frame rendered by the game from the Lévis shore. */
+/* The artwork is a frame rendered by the game on the chosen bridge. */
 #loading {
   position:fixed;inset:0;z-index:5;overflow:hidden;text-align:center;
   background:linear-gradient(#081423,#506073 57%,#ab795b 65%,#0a101d);
@@ -42,7 +42,7 @@
 #loading.failed :is(#load-value,#load-track) {display:none}
 #b-reload {margin-top:12px}
 @media(max-aspect-ratio:1/1){
-  #loading img {object-position:13% 50%}
+  #loading img[src$="crepuscule.webp"] {object-position:13% 50%}
   .load-heading {top:12%}
   #load-title {font-size:15vw}
   :lang(en) #load-title {font-size:12vw}

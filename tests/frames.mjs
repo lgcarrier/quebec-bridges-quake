@@ -1,4 +1,5 @@
 import { rendererInfo } from './renderer-info.mjs';
+import { REGIONS } from '../src/sim/regions.js';
 // Headless wall-clock delivery, including the driver's seat, traffic and handoff.
 // Excludes startup and capture readbacks. Run against a static preview server.
 import { chromium } from 'playwright-core';
@@ -8,7 +9,7 @@ const w=Number(process.argv[4]||1600), h=Number(process.argv[5]||900);
 await mkdir(out,{recursive:true});
 const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL || 'chrome',args:['--mute-audio','--ignore-gpu-blocklist']});
 try {
-  const route=process.argv[6]==='qb' ? 'qb' : 'pl';
+  const route=REGIONS[process.argv[6]]?.id ?? (process.argv[6]==='qb' ? 'qb' : 'pl');
   const mode=process.argv[7] || 'auto';
   if (!['auto','webgl','webgpu'].includes(mode)) throw new Error('Invalid renderer');
   for(const adaptive of [false,true]) {

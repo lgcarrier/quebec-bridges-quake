@@ -1,9 +1,14 @@
+import { REGIONS } from './regions.js';
+import { regionFloor } from './regionFloor.js';
 // The trailing failure travels through the deck independently of the SUV.
 // Heights and time in metres and seconds. Use the same unrounded front in
 // the shader, sample road support at 4 m panel centres on the CPU and GPU.
 import { DT, G, roadY, quakeIntensity } from './constants.js';
 
 export function cascade(route) {
+  const spec=REGIONS[route];
+  if (spec) return { start: -spec.half+12, end:spec.half-12, speed:11.35,
+    front:spec.min, section:-1, alerted:false };
   return { start: route === 'qb' ? -412 : -500, end: route === 'qb' ? 412 : 516,
     speed: route === 'qb' ? 10.1 : 11.3, front: -900, section: -1, alerted: false };
 }
@@ -32,8 +37,9 @@ export function inCascade(r, s) {
 // absorbs longitudinal speed, but never props the car up over empty space.
 // Approximate top of the two banks and masonry piers under the approaches.
 // A car cannot fall through dry rock to make a splash at sea level.
-function floorAt(route,s) {
+function floorAt(route,s,t) {
   const a=Math.abs(s);
+  if (REGIONS[route]) return regionFloor(REGIONS[route],s,t);
   if (route==='qb') {
     if(Math.abs(a-274.5)<21) return 12.5;
     return s<0 ? Math.max(0,(a-299)*.083) : Math.max(0,(a-331)*.109);
@@ -50,7 +56,7 @@ export function startFall(S, a, g, emit) {
   const away = !g || a.t < (g.t0 + g.t1) / 2 ? 1 : -1;
   a.fall = { time: S.time, y, vy: -.35, vs: speed, dir, tilt, roll: player ? a.roll : 0,
     spin: .55 + Math.min(1,Math.abs(speed)/18), side: away, impact: false,
-    floor:floorAt(S.route,a.s), edge: g ? (speed >= 0 ? g.s1 - 2.5 : g.s0 + 2.5) : Infinity,
+    floor:floorAt(S.route,a.s,a.t), edge: g ? (speed >= 0 ? g.s1 - 2.5 : g.s0 + 2.5) : Infinity,
     gap: g?.id ?? -1, water: -1 };
   if (player) {
     a.air = true; a.throttle = a.brake = 0; a.ax = a.ay = 0;
@@ -78,7 +84,8 @@ export function descend(S, a, emit) {
     f.tilt -= DT * f.spin * Math.min(1, age * 5);
     f.roll += DT * f.side * Math.min(1, age * 2) * .46;
     a.psi += DT * f.side * .145;
-    f.floor=floorAt(S.route,a.s);
+    // Side contact with a tall pier should not lift a falling car onto its cap.
+    f.floor=Math.min(Math.max(0,f.y),floorAt(S.route,a.s,a.t));
     if (f.y <= f.floor+1) {
       f.water = S.time;
       f.impactPitch = f.tilt; f.impactRoll = f.roll;

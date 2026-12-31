@@ -8,7 +8,8 @@ import { plSigns } from '../src/render/plSigns.js';
 import { buildShoreSigns } from '../src/render/shoreSigns.js';
 import { markers, shorePortals, railAxis } from '../src/render/bridgeStations.js';
 import { S_MIN, S_MAX, COLS_E, cableY } from '../src/render/pl.js';
-import { QB_ROAD, roadHeight } from '../src/sim/constants.js';
+import { BARRIER_OUT, LANES_N, QB_ROAD, roadHeight } from '../src/sim/constants.js';
+import { REGIONS, leftEdge } from '../src/sim/regions.js';
 
 const eps=.0001, near=(a,b)=>Math.abs(a-b)<eps;
 const texture=new Texture(),tex=new Proxy({},{get:()=>texture});
@@ -74,6 +75,19 @@ for(const qb of [false,true]){
         near(Math.abs(p.getZ(i)+s),.67) && p.getY(i)<=y && p.getY(i)>y-.01));
     }
   }
+}
+// Compare collision limits to an actual four-metre section of every regional roadway.
+for(const spec of Object.values(REGIONS)){
+  const section=new Group();
+  roadBarriers(section,tex,spec.narrow,0,4,spec);
+  const p=section.getObjectByName('Concrete barriers').geometry.attributes.position;
+  let left=-Infinity,right=Infinity;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i);
+    if(x<LANES_N[1])left=Math.max(left,x);
+    else right=Math.min(right,x);
+  }
+  assert(near(left,leftEdge(spec.id)) && near(right,BARRIER_OUT),spec.id+' concrete faces');
 }
 const plates=bridges[0].getObjectByName('A-73 signs').geometry.attributes.position;
 assert.equal(plates.count,4*markers.length);

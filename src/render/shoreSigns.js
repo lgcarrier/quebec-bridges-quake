@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { deckBaseY, QB_ROAD } from '../sim/constants.js';
 import { deckDepthMaterial, patchDeckMaterial } from './deckShader.js';
-import { shorePortals, portalHalf, railAxis } from './bridgeStations.js';
+import { shorePortals, portalHalf, railAxis, leftRail } from './bridgeStations.js';
 
 const legends = [
   [73, 'NORD', 'Henri-IV', 'Sainte-Foy'],
@@ -20,7 +20,7 @@ const legends = [
 
 // Two columns of 512 × 256 cells. The top strip holds the separate exit
 // tab, leaving the through sign below at the same height as its neighbour.
-function signAtlas() {
+function signAtlas(legends, coast=false) {
   const c = document.createElement('canvas');
   c.width = c.height = 2048;
   const g = c.getContext('2d');
@@ -37,7 +37,11 @@ function signAtlas() {
     g.strokeStyle = white; g.lineWidth = weight; g.stroke();
   }
   function shield(n) {
-    if (n < 100) {
+    if(coast) {
+      outline(0,0,72,63,8,3);
+      text('CANADA',36,19,13,62);
+      text(n,36,52,37,61);
+    } else if (n < 100) {
       g.beginPath(); g.moveTo(0,0); g.lineTo(72,0); g.lineTo(72,34);
       g.quadraticCurveTo(72,57,36,65); g.quadraticCurveTo(0,57,0,34); g.closePath();
       g.fillStyle='#124b94'; g.fill();
@@ -89,7 +93,7 @@ function signAtlas() {
 
 // A portal and both of its panels share a single mesh and draw call.
 // Local +Z points toward the reader, +X toward the reader's right.
-function portal(frame, material, s, quebec, first) {
+function portal(frame, material, s, quebec, first, legends, spec) {
   const parts = [];
   const silver=0xabb1b4, dark=0x616b71, pale=0xd5d8d8;
   function add(geo,hex,face) {
@@ -115,7 +119,7 @@ function portal(frame, material, s, quebec, first) {
     add(new THREE.BoxGeometry(w,h,d).rotateZ(angle).translate(x,y,z),hex);
   const tube = (x,y,z,r,h,hex) =>
     add(new THREE.CylinderGeometry(r,r,h,8).translate(x,y,z),hex);
-  const left=quebec?railAxis(true,-1):0,right=railAxis(quebec,1);
+  const left=quebec ? (spec ? leftRail(spec) : railAxis(true,-1)) : 0,right=railAxis(quebec,1);
   const span = right-left;
   const end = span/2;
   // Twin uprights on anchor plates and two chords with alternating braces.
@@ -162,21 +166,39 @@ function portal(frame, material, s, quebec, first) {
   // step as the parapets, including the reverse side of the bridge.
   const geo=mergeGeometries(parts);
   geo.rotateY(s<0?Math.PI:0).translate(quebec?left+end:Math.sign(s)*end,
-    quebec?QB_ROAD.level:deckBaseY(s),-s);
+    spec?.height(s) ?? (quebec?QB_ROAD.level:deckBaseY(s)),-s);
   const mesh=new THREE.Mesh(geo,material);
   mesh.name='Portique '+(quebec ? 'R-175' : 'A-73')+(s>0 ? ' nord' : ' sud');
-  if(quebec) mesh.position.x=QB_ROAD.offset;
+  if(spec) mesh.name=spec.name + (s>0 ? " · "+spec.to : " · "+spec.from);
+  if(quebec && !spec) mesh.position.x=QB_ROAD.offset;
   mesh.customDepthMaterial=deckDepthMaterial({qb:quebec});
   mesh.castShadow=mesh.receiveShadow=true;
   frame.add(mesh);
 }
 
 export function buildShoreSigns(plFrame,qbFrame) {
-  const map=signAtlas();
+  const map=signAtlas(legends);
   for(const qb of [false,true]){
     const material=patchDeckMaterial(new THREE.MeshStandardMaterial({
       map,vertexColors:true,roughness:.54,metalness:.21,
     }),{qb});
-    for(const p of shorePortals) if(p.qb===qb) portal(qb?qbFrame:plFrame,material,p.s,qb,p.first);
+    for(const p of shorePortals) if(p.qb===qb) portal(qb?qbFrame:plFrame,material,p.s,qb,p.first,legends);
   }
+}
+
+// Shortened destinations on the two approach gantries in travel order.
+const regionalLegends={
+  jc:[[134,'NORD','Montréal','De Lorimier'],[136,'OUEST','Centre-ville','Vieux-Montréal'],[134,'SUD','Longueuil','Taschereau'],[132,'EST','Boucherville','Sorel-Tracy']],
+  ch:[[15,'NORD','Montréal','Décarie'],[10,'OUEST','Bonaventure','Centre-ville'],[10,'EST','Brossard','Sherbrooke'],[132,'OUEST','La Prairie','Châteauguay']],
+  vi:[[112,'OUEST','Montréal','Bridge'],[10,'OUEST','Centre-ville','Bonaventure'],[112,'EST','Saint-Lambert','Longueuil'],[132,'EST','Boucherville','Québec']],
+  hm:[[138,'EST','Montréal','LaSalle'],[20,'OUEST','Lachine','Dorval'],[138,'OUEST','Kahnawà:ke','Châteauguay'],[132,'EST','Sainte-Catherine','Saint-Constant']],
+  lt:[[55,'NORD','Trois-Rivières','Shawinigan'],[138,'EST','Centre-ville','Boul. Gene-H.-Kruger'],[55,'SUD','Bécancour','Drummondville'],[132,'EST','Saint-Grégoire','Parc industriel']],
+  cf:[[1,'EAST','Î.-P.-É.  /  P.E.I.','Charlottetown'],[10,'EAST','Borden-Carleton','Gateway Village'],[16,'WEST','N.-B.  /  N.B.','Moncton'],[955,'WEST','Cap-Jourimain','Cape Jourimain']],
+};
+export function buildRegionSigns(frame,spec) {
+  const signs=regionalLegends[spec.id], qb=spec.narrow;
+  const material=patchDeckMaterial(new THREE.MeshStandardMaterial({
+    map:signAtlas(signs,spec.id==='cf'),vertexColors:true,roughness:.54,metalness:.21,
+  }),{qb});
+  for(const dir of [-1,1]) portal(frame,material,dir*(spec.half+44),qb,dir>0?0:2,signs,spec);
 }

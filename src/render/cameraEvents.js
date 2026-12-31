@@ -1,6 +1,7 @@
 // All positions are bridge local. Stay above water, cut from the tipping
 // bonnet to an exterior shot before the camera crosses a floor member.
 import * as T from 'three';
+import { REGIONS } from '../sim/regions.js';
 const pos=new T.Vector3(), aim=new T.Vector3();
 function point(camera, frame, lens) {
   camera.position.copy(frame.localToWorld(pos));
@@ -11,6 +12,18 @@ function point(camera, frame, lens) {
 export function fallCamera(camera, S, frame) {
   const c=S.car, age=S.time-c.fall.time;
   const y=Math.max(c.fall.floor,c.y);
+  const spec=REGIONS[S.route];
+  if(spec) {
+    // Look along the open bay first. Move past the outer truss only
+    // after the SUV has cleared the stringers and lower chord.
+    const drop=spec.height(c.s)-y;
+    const clear=T.MathUtils.smoothstep(drop,6,15);
+    const swing=clear*T.MathUtils.smoothstep(age,.85,2.15);
+    pos.set(T.MathUtils.lerp(6.9,c.t+15,swing),
+      Math.max(c.fall.floor+3.5,y-10+13*swing),-c.s-11+swing*5);
+    aim.set(c.t,y+.7,-c.s);
+    return point(camera,frame,49);
+  }
   // Keep the lens inside the deep truss while looking up through the
   // opening. Arc west as the vehicle clears the steelwork. The low sun is
   // behind the camera, with the second bridge on the horizon.

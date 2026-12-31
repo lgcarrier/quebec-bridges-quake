@@ -10,8 +10,12 @@ import { preview } from 'vite';
 import { DT } from '../src/sim/constants.js';
 import { createSim, stepSim } from '../src/sim/sim.js';
 import { createBot, botInput } from '../src/sim/bot.js';
+import { REGIONS } from '../src/sim/regions.js';
 
-for(const route of ['pl','qb']) await cross(route);
+for(const route of (process.env.ROUTES || 'pl,qb').split(',')) {
+  assert(route==='pl'||route==='qb'||REGIONS[route],'unknown bridge');
+  await cross(route);
+}
 async function cross(route) {
 const dir = process.env.DRIVE_OUT || 'qa-out/drive-keys';
 const out=dir+'/'+route;
@@ -136,7 +140,7 @@ try {
   assert(Math.abs(report.retry.step * DT - sim.handoffAt) < .05);
   report.signs = signs;
   assert.deepEqual(signs,route==='pl' ? [4,3,6,5,1] : []);
-  assert(report.browser.glass>0);
+  if(!REGIONS[route]) assert(report.browser.glass>0);
   assert.equal(await page.evaluate(()=>GAME.S.glass.length),0);
   await page.keyboard.press('Shift+KeyR');
   report.restart = await page.evaluate(() => ({ phase: GAME.S.phase, step: GAME.S.step, damage: GAME.S.car.damage }));

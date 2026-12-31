@@ -1,10 +1,10 @@
+import { REGIONS, narrowRoad } from './regions.js';
 // Shared constants for the deterministic simulation (no DOM, no three.js).
 export const DT = 1 / 120;
 export const PL = { tower: 333.75, side: 186.5, anch: 520.25, hanger: 667.5 / 36 };
 export const LANES_N = [2.725, 6.375, 10.025];
 export const LANES_S = [-2.725, -6.375, -10.025];
-export const BARRIER_IN = 0.6;   // median barrier face (|t|)
-export const BARRIER_OUT = 13.2; // outer barrier face (|t|)
+export { BARRIER_IN, BARRIER_OUT } from './regions.js';
 export const HANGER_T = 14.0;
 export const DECK_HALF = 14.6;
 export const T_QUAKE = 15.0;
@@ -72,14 +72,14 @@ export function deckY(s, t, time, I) {
 // road origin lies 3 m west of the truss centre, alongside the railway.
 export const QB_ROAD = { offset: -3, level: 48, start: -586, finish: 502 };
 export function roadDisp(route, s, t, time, I, out) {
-  if (route !== 'qb') return deckDisp(s, t, time, I, out);
+  if (!narrowRoad(route)) return deckDisp(s, t, time, I, out);
   const a = Math.abs(s);
   const env = a < 97.5 ? 1 : a < 274.5 ? .25 + .75 * (274.5 - a) / 177 : .15;
   out.dl = .38 * I * (.9 * env + .6 * 48 / 104) * Math.sin(1.83 * time + s * .006);
   out.dy = .38 * I * env * .9 * Math.sin(2.61 * time - s * .017 + .4);
   return out;
 }
-export const roadHeight = (route, s) => route === 'qb' ? QB_ROAD.level : deckBaseY(s);
+export const roadHeight = (route, s) => REGIONS[route]?.height(s) ?? (route === 'qb' ? QB_ROAD.level : deckBaseY(s));
 export function roadY(route, s, t, time, I) {
   return roadHeight(route,s) + roadDisp(route,s,t,time,I,{}).dy;
 }

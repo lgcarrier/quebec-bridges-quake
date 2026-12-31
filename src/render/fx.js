@@ -4,7 +4,7 @@ import { DECK_HALF, deckBaseY, quakeIntensity } from '../sim/constants.js';
 import { moveCablePoint } from './deckShader.js';
 import { vehicleSpray } from './trainFx.js';
 import { DeckBurst } from './shards.js';
-import { snowfall, winterShafts } from './winterAir.js';
+import { winterShafts } from './winterAir.js';
 import { breakEdges } from './breaks.js';
 import * as THREE from 'three';
 import { gpu } from './backend.js';
@@ -76,8 +76,6 @@ export class FX {
     this.ropes = []; this.ropeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.085, 1, 10), new THREE.MeshStandardMaterial({ color: 0x5a5347, metalness: 0.7, roughness: 0.4 }), 180);
     this.ropeMesh.count = 0; this.ropeMesh.frustumCulled = false; this.ropeMesh.castShadow = true; deckGroup.add(this.ropeMesh);
     winterShafts(deckGroup,opts.route);
-    // Both bridges share one volume around the active camera.
-    if (opts.route === 'pl') this.updateSnow = snowfall(scene);
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3(); this._e = new THREE.Euler();
   }
   setPx(px) { this.sparks.uni.uPx.value = this.dust.uni.uPx.value = px; }

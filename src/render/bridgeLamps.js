@@ -1,3 +1,4 @@
+import { leftRail, regionLights, shortPole, overhead } from './bridgeStations.js';
 // Bridge coordinates are in metres. The parapet and its lamps must use
 // the very same stations, including the two lights moved clear of ramps.
 import * as THREE from 'three';
@@ -115,10 +116,10 @@ function luminaire(qb) {
 
 // One steel batch and one light batch per bridge. Keep the outage threshold
 // identical in the lens, wet asphalt and vehicle reflection shaders.
-export const lampFeed={failure:{value:0}};
+export const lampFeed={failure:{value:0}, section:{value:new THREE.Vector4(0,0,0,0)}};
 function install(group, lamps, opts, body, glass, shake,depth) {
   const qb=!!shake;
-  const config={panel:true,upright:true};
+  const config={panel:true,upright:true,qb:!!opts.spec?.narrow};
   const metal=new THREE.MeshStandardMaterial({vertexColors:true,metalness:.48,roughness:.4});
   const light=new THREE.MeshBasicMaterial({color:qb ? new THREE.Color(6.8,4.66,2.08) : new THREE.Color(4.5,3.2,2)});
   const material=(m,key)=>qb ? shake(m,key) : patchDeckMaterial(m,config);
@@ -135,9 +136,12 @@ function install(group, lamps, opts, body, glass, shake,depth) {
     else {
       // Match the straight edge of the four-metre slab below the footing.
       const a=Math.floor(s/4)*4;
-      const y=THREE.MathUtils.lerp(deckBaseY(a),deckBaseY(a+4),(s-a)/4);
-      matrix.setPosition(side*LAMP_T,y,-s);
-      panel.setXY(id,a+2,side*13.6);
+      const height=opts.spec?.height ?? deckBaseY;
+      const y=THREE.MathUtils.lerp(height(a),height(a+4),(s-a)/4);
+      const x=opts.spec && side<0 ? leftRail(opts.spec) : side*LAMP_T;
+      matrix.setPosition(x,y,-s);
+      const left=opts.spec?.id==='jc' ? -5.45 : 1.15;
+      panel.setXY(id,a+2,opts.spec?.narrow ? (side>0 ? 13.17 : left) : side*13.6);
     }
     steel.setMatrixAt(id,matrix);
     lens.setMatrixAt(id,matrix);
@@ -170,6 +174,11 @@ function install(group, lamps, opts, body, glass, shake,depth) {
 
 export function pierreLaporteLamps(group,opts) {
   const {body,glass}=luminaire(false);
+  const spec=opts.spec, short=spec && shortPole(spec);
+  // The reusable fleet needs the actual rail, lamp height and bounds of
+  // the overhead steel. The Québec pair uses its two world transforms.
+  const [mid,span]=overhead[spec?.id] ?? [0,0];
+  lampFeed.section.value.set(spec ? (short ? 6.52 : 11.05) : 0,spec ? leftRail(spec) : 0,mid,span);
   // A four-bolt shoe on the parapet, with sleeves at both rail heights.
   body.push(tint(block(0,.878,0,.354,.074,.394),seal));
   body.push(tint(block(0,.926,0,.348,.033,.388),zinc));
@@ -191,7 +200,16 @@ export function pierreLaporteLamps(group,opts) {
     [-.417,11.08],[-.912,11.148],[-1.422,11.155]].map(([x,y])=>new THREE.Vector3(x,y,0)));
   body.push(tint(new THREE.TubeGeometry(path,10,.068,8,false),alloy));
   body.push(tint(block(-1.444,11.155,0,.258,.15,.191),zinc));
-  return install(group,plLamps(),opts,body,glass);
+  if(short) {
+    // Lower the arm and lens without crushing the rail collars or the
+    // weather seals. Only the tapered upright changes length.
+    const drop=11.05-6.52;
+    for(const part of [...body,glass]){
+      const p=part.attributes.position;
+      for(let i=0;i<p.count;i++) if(p.getY(i)>5) p.setY(i,p.getY(i)-drop);
+    }
+  }
+  return install(group,opts.spec ? regionLights(opts.spec) : plLamps(),opts,body,glass);
 }
 
 export function quebecLamps(group,opts,lamps,shake,depth) {
@@ -203,4 +221,28 @@ export function quebecLamps(group,opts,lamps,shake,depth) {
     body.push(tint(block(10.925,54.416,side*.764,.084,.071,.061),alloy));
   }
   install(group,lamps,opts,body,glass,shake,depth);
+}
+
+// Derive the position and power of the nearest three fixtures analytically.
+// Offset the deterministic failure seed for poles skipped at ramp mouths.
+export function regionalLampLookup(spec,wgsl=false) {
+  if (!spec) return lampLookup(wgsl);
+  const head=wgsl ? 'fn bridgeLamp(s:f32, x:f32, offset:f32, truss:bool, failure:f32) -> vec4f'
+    : 'vec4 bridgeLamp(float s, float x, float offset, bool truss, float failure)';
+  const letF=wgsl?'let':'float', vec=wgsl?'vec4f':'vec4';
+  const lamps=regionLights(spec), step=spec.id==='cf'?96:48;
+  const gaps=[];
+  for(let s=lamps[0].s;s<=lamps.at(-1).s;s+=step)
+    if(!lamps.some(q=>q.side===1&&q.s===s)) gaps.push({s});
+  const skipped=gaps.map(p=>'-step('+(p.s+.1).toFixed(1)+',station)').join('');
+  const skip=gaps.map(p=>'*(1.-dir*step(abs(station-('+p.s+'.)),.1))').join('');
+  const id=(spec.id==='cf'?'i':'i*2.+dir')+skipped;
+  return `${head} {
+    ${letF} dir=step(0.,x);
+    ${letF} i=floor((s+${-lamps[0].s}.)/${step}.+.5)+offset;
+    ${letF} station=i*${step}.-${-lamps[0].s}.;
+    ${letF} id=${id};
+    ${letF} power=step(0.,id)*step(id,${lamps.length-1}.)*step(failure,fract((id*37.+17.)/101.))${spec.id==='cf'?'*dir':''}${skip};
+    return ${vec}(mix(${(leftRail(spec)+1.85).toFixed(2)},11.6,dir),${shortPole(spec)?'6.52':'11.05'},station,power);
+  }`;
 }

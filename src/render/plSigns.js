@@ -3,17 +3,24 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { deckBaseY } from '../sim/constants.js';
-import { markers, markerHalf, railAxis } from './bridgeStations.js';
+import { markers, markerHalf, railAxis, regionMarkers } from './bridgeStations.js';
 import { patchDeckMaterial, deckDepthMaterial } from './deckShader.js';
 
-function legends() {
+function legends(list,spec) {
   const c=document.createElement('canvas');
   c.width=2048; c.height=1792;
   const g=c.getContext('2d'),ink='#f2f6ea';
-  for(const [i,{title,place}] of markers.entries()) {
+  for(const [i,{title,place}] of list.entries()) {
     g.save();g.translate(0,i*896);
     g.fillStyle='#075638';g.fillRect(0,0,2048,896);
     g.strokeStyle=ink;g.lineWidth=17;g.beginPath();g.roundRect(29,29,1990,838,64);g.stroke();
+    if(spec && !spec.road.startsWith('A-')) {
+      g.fillStyle=ink;
+      g.beginPath();g.roundRect(125,230,422,411,34);g.stroke();
+      g.font='bold 74px Arial';g.textAlign='center';
+      g.fillText(spec.id==='cf'?'CANADA':'QUÉBEC',336,337,369);
+      g.font='bold 182px Arial';g.fillText(spec.id==='cf'?(i?'1':'16'):spec.road,336,552,364);
+    } else {
     // Québec autoroute shield, sized to stay legible from the driving view.
     g.save();g.translate(159,245);
     g.beginPath();g.moveTo(0,0);g.lineTo(392,0);g.lineTo(392,204);
@@ -23,7 +30,8 @@ function legends() {
     g.strokeStyle=ink;g.lineWidth=13;g.stroke();
     g.fillStyle=ink;g.fillRect(88,36,216,14);
     for(const x of [121,251])g.fillRect(x,47,18,26);
-    g.font='bold 210px Arial';g.textAlign='center';g.fillText('73',196,286);g.restore();
+    g.font='bold 210px Arial';g.textAlign='center';g.fillText(spec?.road.slice(2) ?? '73',196,286);g.restore();
+    }
     g.fillStyle=ink;g.textAlign='left';
     g.font='600 188px Arial';g.fillText(title,673,376,1242);
     g.font='bold 211px Arial';g.fillText(place,665,636,1272);
@@ -33,11 +41,13 @@ function legends() {
   return map;
 }
 
-export function plSigns(group) {
+export function plSigns(group,spec) {
+  const list=spec ? regionMarkers(spec) : markers;
+  const height=spec?.height ?? deckBaseY;
   const frames=[],faces=[],x=railAxis(false,1),w=4.48,h=1.96;
   const alloy=0xbec5c6,steel=0x787f83,shadow=0x454b50;
-  for(const [i,{s}] of markers.entries()) {
-    const south=deckBaseY(s-2), grade=(deckBaseY(s+2)-south)/4;
+  for(const [i,{s}] of list.entries()) {
+    const south=height(s-2), grade=(height(s+2)-south)/4;
     const level=south+grade*2;
     const place=(g,t,y,d,color,foot=false)=>{
       g.translate(x+t,level+y,-s+d);
@@ -46,7 +56,7 @@ export function plSigns(group) {
         const offset=p.getZ(j)+s;
         if(foot)p.setY(j,p.getY(j)-offset*grade);
         rise.push(p.getY(j)-level+offset*grade);
-        panel.push(s,13.6);
+        panel.push(s,spec?.narrow ? 13.17 : 13.6);
         if(color)color.toArray(tint,tint.length);
       }
       g.setAttribute('aPanel',new T.Float32BufferAttribute(panel,2));
@@ -77,12 +87,12 @@ export function plSigns(group) {
     for(let j=0;j<uv.count;j++)uv.setY(j,(uv.getY(j)+1-i)/2);
     place(face,0,5.64,.648);
   }
-  const map=legends(),opts={panel:true,upright:true};
+  const map=legends(list,spec),opts={panel:true,upright:true,qb:!!spec?.narrow};
   const frame=new T.MeshStandardMaterial({vertexColors:true,metalness:.54,roughness:.49});
   const green=new T.MeshStandardMaterial({map,emissiveMap:map,emissive:0x9c9c9c,roughness:.62});
   const depth=deckDepthMaterial(opts);
   for(const [parts,mat,name] of [[frames,frame,'A-73 channels'],[faces,green,'A-73 signs']]){
     const mesh=new T.Mesh(mergeGeometries(parts),patchDeckMaterial(mat,opts));
-    mesh.name=name;mesh.castShadow=mat===frame;mesh.customDepthMaterial=depth;mesh.receiveShadow=true;group.add(mesh);
+    mesh.name=spec?name.replace('A-73',spec.road):name;mesh.castShadow=mat===frame;mesh.customDepthMaterial=depth;mesh.receiveShadow=true;group.add(mesh);
   }
 }

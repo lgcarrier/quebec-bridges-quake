@@ -1,3 +1,4 @@
+import { leftRail, regionLights, regionMarkers, regionMouths } from './bridgeStations.js';
 // Split the concrete, rails and fittings at actual 4 m deck joints.
 // No triangle can bridge two falling panels, even in the shadow pass.
 import * as T from 'three';
@@ -183,8 +184,8 @@ function hardware(m,x,side,a,b,sockets,terminalStart,terminalEnd,qb) {
   }
 }
 
-export function roadBarriers(group,tex,qb,start,end) {
-  const opts={qb,panel:true,upright:true}, route=qb?'qb':'pl';
+export function roadBarriers(group,tex,qb,start,end,spec) {
+  const opts={qb,panel:true,upright:true}, route=spec?.id ?? (qb?'qb':'pl');
   const depth=deckDepthMaterial(opts);
   const concrete=patchDeckMaterial(new T.MeshStandardMaterial({
     map:tex.concrete_wall_008_diff,normalMap:tex.concrete_wall_008_nor,
@@ -195,10 +196,16 @@ export function roadBarriers(group,tex,qb,start,end) {
   }),opts);
   const spans=[];
   for(const side of sides) {
-    const sockets=railSockets(qb,side);
+    const sockets=spec ? regionLights(spec).filter(p=>p.side===side).map(p=>[p.s,.135]) : railSockets(qb,side);
+    if(spec) {
+      for(const s of [-spec.half-44,spec.half+44]) if(qb || Math.sign(s)===side)
+        sockets.push([s,portalHalf]);
+      if(side>0) for(const {s} of regionMarkers(spec)) sockets.push([s,markerHalf]);
+      sockets.sort((a,b)=>a[0]-b[0]);
+    }
     let last=start;
-    for(const [at,next] of [...rampMouths(qb,side),[end,end]]) {
-      spans.push({side,sockets,a:last,b:at,axis:railAxis(qb,side)});
+    for(const [at,next] of [...(spec ? regionMouths(spec,side) : rampMouths(qb,side)),[end,end]]) {
+      spans.push({side,sockets,a:last,b:at,axis:spec&&side<0 ? leftRail(spec) : railAxis(qb,side)});
       last=next;
     }
   }
@@ -221,10 +228,10 @@ export function roadBarriers(group,tex,qb,start,end) {
         const a=Math.max(s,span.a),b=Math.min(s+4,span.b);
         if(b<=a)continue;
         const {side,axis,sockets}=span;
-        panel(qb ? (side<0?1.15:13.17) : side*13.6);
+        panel(qb ? (side<0?(spec?.id==='jc'?-5.45:1.15):13.17) : side*13.6);
         wall.wall(qb&&side<0?axis+.02:axis,side,parapet,a,b);
         hardware(metalwork,axis,side,a,b,sockets,a===span.a,b===span.b,qb);
-        if(!qb)serviceWalk(metalwork,side,Math.max(a,-760),Math.min(b,716),span.a,span.b);
+        if(!qb && !spec)serviceWalk(metalwork,side,Math.max(a,-760),Math.min(b,716),span.a,span.b);
       }
     }
     wall.finish(group,concrete,depth,'Concrete barriers');

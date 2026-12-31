@@ -1,7 +1,9 @@
+import { addCrossings } from './crossingMenu.js';
 import { preference, remember } from './preferences.js';
 
 // UI state only. The simulation, input reset and audio clock belong to main.
 export function createMenu({ route, select, pause, resume, retry, home, sound, lang, changeIndicators }) {
+  addCrossings();
   const el = id => document.getElementById(id);
   const dialog = el('pause');
   const deck = el('opt-deck');
@@ -15,6 +17,12 @@ export function createMenu({ route, select, pause, resume, retry, home, sound, l
     el('pause-qb').hidden = value !== 'qb';
   }
   setRoute(route);
+  for (const button of document.querySelectorAll('#area button')) {
+    button.onclick=()=>{
+      if (button.getAttribute('aria-pressed')==='true') return;
+      el('route-'+button.dataset.bridge).click();
+    };
+  }
   for (const input of document.querySelectorAll('input[name=route]')) {
     input.onchange = () => {
       if (!input.checked) return;

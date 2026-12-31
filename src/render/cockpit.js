@@ -76,9 +76,10 @@ function mirrors(g,m,tier) {
   const camera=new THREE.PerspectiveCamera(23,rt.width/rt.height,.12,2200);
   camera.layers.set(1);
   const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.054,Math.PI,0,'YXZ'));
-  let previous=-1;
+  let previous=-1, previousRoad;
   return function reflect(renderer,scene,car,t,shadow){
-    if(t>=previous && t-previous < 1/[15,30,60][tier-1]-.001) return;
+    if(car.parent===previousRoad && t>=previous && t-previous < 1/[15,30,60][tier-1]-.001) return;
+    previousRoad=car.parent;
     camera.position.set(0,1.42,1.48); car.localToWorld(camera.position);
     car.getWorldQuaternion(camera.quaternion).multiply(q);
     const old=renderer.getRenderTarget(), shadows=renderer.shadowMap.autoUpdate;

@@ -107,6 +107,7 @@ export async function buildPeople(plG,tier) {
   const material = peopleMaterial(atlas);
   const wardrobe = [0,1,2,3].map(id => ({ low:makePedestrian(id,false), high:makePedestrian(id,true) }));
   const group = new THREE.Group(); group.name = 'Service walks';
+  group.userData.disposables=[atlas,...wardrobe.flatMap(pair=>[pair.low,pair.high])];
   const actors = walkers.map((actor,id) => {
     const person = rig(material,wardrobe[actor[2]],actor,id); group.add(person.mesh);
     return person;

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<title>Les Ponts — Séisme fictif à Québec</title>
-<meta name="description" content="Traverse le pont Pierre-Laporte ou le pont de Québec en plein séisme fictif dans ce jeu de conduite 3D." />
+<title>Les Ponts — Séisme fictif</title>
+<meta name="description" content="Traverse les ponts de Québec, de Montréal, de Trois-Rivières et de l’Île-du-Prince-Édouard en plein séisme fictif dans ce jeu de conduite 3D." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ctext y=%2214%22 font-size=%2214%22%3E%F0%9F%8C%89%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
 <section id="loading" aria-labelledby="load-title">
-  <img src="./assets/crepuscule.webp" alt="" fetchpriority="high">
+  <img alt="" fetchpriority="high">
   <div class="load-heading">
     <div class="load-place" data-i="place">Lévis · 16 h 17</div>
     <div id="load-title" data-i="title">Les Ponts</div>
@@ -27,12 +27,12 @@
 </section>
 <canvas id="c"></canvas>
 <div id="hud" class="hidden">
-  <div id="broadcast"><i aria-hidden="true"></i><span data-i="station">Vigie 91,3 FM</span></div>
+  <div id="broadcast"><i aria-hidden="true"></i><span></span></div>
   <div id="radio-subtitle"></div>
   <div id="hud-top">
     <div id="msg"></div>
     <div id="sub"></div>
-    <div id="lanes" hidden><span data-i="deck">Tablier</span><i></i><i></i><i></i><strong id="lip"></strong></div>
+    <div id="lanes" hidden><span data-i="deck">Tablier</span><strong id="lip"></strong></div>
   </div>
   <div id="hud-left">
     <div class="big"><span id="kmh">0</span><small>km/h</small></div>
@@ -75,11 +75,17 @@
 </div>
 <main id="title" class="panel hidden" inert>
   <div class="card">
-    <div class="kicker"><span data-i="kicker">Lévis → Québec</span> <span class="temp">−14 °C</span>
+    <div class="kicker"><span id="origin" data-i="kicker">Lévis → Québec</span> <span class="temp">−14 °C</span>
       <button id="b-lang" class="ghost">English</button>
     </div>
     <h1 data-i="title">Les Ponts</h1>
-    <p class="lead" id="start-hint">Écoute Vigie 91,3 FM. Au signal, prends le volant.</p>
+    <p class="lead" id="start-hint"></p>
+    <div id="area" role="group" aria-label="Région / Region">
+      <button data-bridge="pl">Québec</button>
+      <button data-bridge="jc">Montréal</button>
+      <button data-bridge="lt">Trois-Rivières</button>
+      <button data-bridge="cf" id="island">Î.-P.-É.</button>
+    </div>
     <fieldset class="routes">
       <legend class="sr" data-i="route">Choisis ton pont</legend>
       <label>
@@ -122,6 +128,10 @@
         <kbd>T</kbd> <span data-i="k_train">Vue du train</span>
         <kbd data-i="k_esc">Échap</kbd> <span data-i="k_help">Menu</span>
       </div>
+      <button id="b-explore" class="ghost" aria-controls="views">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2Z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span id="explore-text">Explorer les rives</span>
+      </button>
       <details>
         <summary data-i="about">À propos</summary>
         <p data-i="disc"></p>
@@ -129,10 +139,19 @@
       </details>
     </div>
   </div>
+  <div id="views" hidden>
+    <strong id="view-name"></strong>
+    <div role="group" aria-labelledby="view-name">
+      <button data-view="departure" id="view-from"></button>
+      <button data-view="span" id="view-span"></button>
+      <button data-view="arrival" id="view-to"></button>
+    </div>
+    <button id="view-back" aria-keyshortcuts="Escape">Retour</button>
+  </div>
 </main>
 <dialog id="pause" aria-labelledby="pause-heading">
   <div class="card">
-    <div class="kicker"><span id="pause-pl" data-i="pl"></span><span id="pause-qb" data-i="qb" hidden></span></div>
+    <div class="kicker"><span id="pause-pl" data-i="pl"></span><span id="pause-qb" data-i="qb" hidden></span><span id="pause-region"></span></div>
     <h2 id="pause-heading" data-i="pause">Pause</h2>
     <div class="options">
       <label>
@@ -168,7 +187,7 @@
         <li><kbd>P</kbd><span data-i="k_pedals"></span> <small data-i="k_hold"></small></li>
         <li><kbd>T</kbd><span data-i="k_train"></span></li>
         <li><kbd>B</kbd><span data-i="k_back"></span> <small data-i="k_hold"></small></li>
-        <li><kbd>V</kbd><span data-i="k_other"></span> <small data-i="k_hold"></small></li>
+        <li><kbd>V</kbd><span id="area-side" data-i="k_other"></span> <small data-i="k_hold"></small></li>
         <li><kbd>H</kbd><span data-i="k_hide"></span></li>
         <li><kbd data-i="k_esc"></kbd><span data-i="resume"></span></li>
         <li><kbd>R</kbd><span data-i="k_retry"></span></li>

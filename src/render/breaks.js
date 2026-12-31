@@ -1,3 +1,4 @@
+import { narrowRoad } from '../sim/regions.js';
 // Grounded lips of the openings. The section runs from the sound asphalt
 // across the torn wearing course, through the pale core to the dark soffit.
 // Each opening is one static mesh, including rebar, with no particle history.
@@ -155,8 +156,8 @@ function fractureGeometry(g, route) {
       tri(last[0],last[3],last[4],0xc4b8ac,1);
     }
   }
-  const min = route === 'qb' ? Math.max(.05,g.t0) : g.t0;
-  const max = route === 'qb' ? Math.min(13.74,g.t1) : g.t1;
+  const min = narrowRoad(route) ? Math.max(.05,g.t0) : g.t0;
+  const max = narrowRoad(route) ? Math.min(13.74,g.t1) : g.t1;
   lip(min,g.s0,1,0,max-min,0,1);
   lip(min,g.s1,1,0,max-min,0,-1);
   if (Math.abs(min)<13) lip(min,g.s0,0,1,g.s1-g.s0,1,0);
@@ -179,7 +180,7 @@ function fractureGeometry(g, route) {
 }
 
 export function breakEdges(parent,route) {
-  const opts = { qb:route==='qb', edge:true };
+  const opts = { qb:narrowRoad(route), edge:true };
   const material = patchDeckMaterial(new THREE.MeshStandardMaterial({
     vertexColors:true, map:aggregate(), roughness:.84, side:THREE.DoubleSide, flatShading:true,
   }),opts);

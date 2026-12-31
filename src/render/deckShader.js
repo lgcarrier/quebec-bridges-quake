@@ -1,3 +1,4 @@
+import { narrowRoad } from '../sim/regions.js';
 // GPU twin of sim/constants.js deckDisp(): every mesh attached to the Pierre-Laporte deck moves with it.
 import * as THREE from 'three';
 import { PL, deckDisp } from '../sim/constants.js';
@@ -13,7 +14,7 @@ function roadUniforms() { return {
 export const deckUniforms = roadUniforms();
 export const qbUniforms = roadUniforms();
 export function syncRoad(state) {
-  const U = state.route === 'qb' ? qbUniforms : deckUniforms;
+  const U = narrowRoad(state.route) ? qbUniforms : deckUniforms;
   const { front, start, end, speed } = state.rear;
   U.uRear.value.set(front,start,end,speed);
   for (let i = 0; i < 8; ++i) {

@@ -4,12 +4,12 @@ const labels = {
   fr: {
     radio: 'Radio FM', off: 'Éteindre', offNow: 'Éteinte', cancel: 'Annuler', esc: 'Échap',
     tune: 'Flèches ou molette', release: 'Relâche Q pour choisir', confirm: 'Clic ou Entrée',
-    touch: 'Touche un poste', muted: 'Son coupé', loading: 'Chargement…', unavailable: 'Signal perdu',
+    touch: 'Touche un poste', muted: 'Son coupé', loading: 'Chargement…', unavailable: 'Signal perdu', ended: 'Fin de l’émission',
   },
   en: {
     radio: 'FM radio', off: 'Turn off', offNow: 'Off', cancel: 'Cancel', esc: 'Esc',
     tune: 'Arrows or scroll', release: 'Release Q to select', confirm: 'Click or Enter',
-    touch: 'Tap a station', muted: 'Muted', loading: 'Loading…', unavailable: 'No signal',
+    touch: 'Tap a station', muted: 'Muted', loading: 'Loading…', unavailable: 'No signal', ended: 'End of broadcast',
   },
 };
 
@@ -36,7 +36,8 @@ function sector(count) {
     <path class="rw-marker" d="M-11 -98 Q0 -99.3 11 -98"/> `;
 }
 
-export function createRadioWheel({ stations, getState, canOpen, onSelect, onOpenChange }) {
+export function createRadioWheel({ getStations, getState, canOpen, onSelect, onOpenChange }) {
+  let stations = getStations();
   const trigger = document.createElement('button');
   trigger.className = 'pill';
   trigger.id = 'b-radio';
@@ -104,14 +105,15 @@ export function createRadioWheel({ stations, getState, canOpen, onSelect, onOpen
     const { id, lang, muted, status } = getState();
     const touch = document.body.classList.contains('touch');
     const key = [id, lang, muted, status, touch].join('/');
-    if (key === lastState) return;
+    if (key === lastState && stations === getStations()) return;
+    stations = getStations();
     lastState = key;
     const t = labels[lang], current = stations.find(s => s.id === id);
     const name = id === 'off' ? t.offNow : current.name;
     const hint = muted ? t.muted : id !== 'off' && t[status];
     trigger.title = [t.radio, name, hint, 'Q'].filter(Boolean).join(' · ');
     trigger.setAttribute('aria-label', trigger.title);
-    trigger.classList.toggle('rw-inactive', muted || status === 'off' || status === 'unavailable');
+    trigger.classList.toggle('rw-inactive', muted || status === 'off' || status === 'unavailable' || status==='ended');
     trigger.querySelector('span').textContent = status === 'unavailable' ? t.unavailable : name;
     el('#rw-title').textContent = t.radio;
     el('.rw-nav').textContent = touch ? t.touch : t.tune;
