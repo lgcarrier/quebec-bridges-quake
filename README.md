@@ -1,6 +1,6 @@
 # Les Ponts — Québec Bridges Quake
 
-**▶ Play: https://lgcarrier.github.io/quebec-bridges-quake/**
+**[▶ Play in your browser](https://lgcarrier.github.io/quebec-bridges-quake/)** · [Reuse the code with credit (noncommercial only)](#license)
 
 A winter driving game set on eight bridges during a **fictional** earthquake. Choose Québec, Montréal, Trois-Rivières or Prince Edward Island. In Québec City both bridges run at the same time. Traffic on the other bridge can lose the road under its wheels while you drive. The six additional routes each load their own river or strait and both shores.
 
@@ -191,4 +191,23 @@ The winter light is art-directed. All three mirrors sample different crops of on
 
 ## License
 
-Code: MIT (see LICENSE). OpenStreetMap-derived data: ODbL 1.0. Poly Haven assets: CC0.
+You can use, modify, share and host the original code and documentation **for noncommercial purposes with attribution** under the [project license](LICENSE). For example, you can adapt the driving simulation for a free hobby game or use it in a classroom demo.
+
+**Commercial use requires separate written permission** from [Louis-Guillaume Carrier-Bédard](https://github.com/lgcarrier). This includes paid client work, ad-supported games, subscriptions and business promotions, even when players pay nothing.
+
+### How to give credit
+
+Keep the copyright notice and [license](LICENSE) with your copies. When sharing source code, put the credit in your README or documentation. For a game, app or hosted demo, put it where users can find it, such as the credits or About page. A hosted version can link to the full license there.
+
+Copy this credit into your project.
+
+```text
+Les Ponts — Québec Bridges Quake by Louis-Guillaume Carrier-Bédard
+https://github.com/lgcarrier/quebec-bridges-quake
+```
+
+### What the license covers
+
+The license covers original code and documentation, including portions used in other projects. Artwork, models, audio, map and elevation data, and third-party materials are excluded. See [Data and asset attributions](#data-and-asset-attributions) for separate terms, including ODbL 1.0 for OpenStreetMap-derived data, CC0 for Poly Haven assets and MIT for Three.js.
+
+Earlier copies released under the [MIT License](https://github.com/lgcarrier/quebec-bridges-quake/blob/896d314a682b1c0b79eb68530339529cb2c7176c/LICENSE) retain those permissions, including commercial use.
